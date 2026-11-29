@@ -369,6 +369,9 @@ rpl::producer<int> TopControls::heightValue() const {
 }
 
 void TopControls::invalidateBlurBackdrop() {
+	if (_translateBar) {
+		_translateBar->invalidateBlurBackdrop();
+	}
 	if (_pinnedBar) {
 		_pinnedBar->invalidateBlurBackdrop();
 	}
@@ -469,6 +472,11 @@ void TopControls::setupTranslateBar() {
 		_topBars.get(),
 		_controller,
 		_history);
+	if (_blurBackdrop) {
+		_translateBar->setBlurBackdrop([=](QRect area) {
+			return _blurBackdrop(area.translated(_topBars->mapTo(_parent, QPoint())));
+		});
+	}
 	_controller->adaptive().oneColumnValue(
 	) | rpl::on_next([=, raw = _translateBar.get()](bool one) {
 		raw->setShadowGeometryPostprocess([=](QRect geometry) {

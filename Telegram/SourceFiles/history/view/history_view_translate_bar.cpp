@@ -6,6 +6,14 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_translate_bar.h"
+#include "history/view/history_view_top_bar_blur.h"
+#include "history/view/history_view_top_bar_widget.h"
+#include "base/options.h"
+
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#include "window/main_window.h"
+#endif // Q_OS_WIN
 
 #include "boxes/translate_box.h"
 #include "ui/boxes/about_cocoon_box.h"
@@ -257,6 +265,37 @@ TranslateBar::TranslateBar(
 
 TranslateBar::~TranslateBar() = default;
 
+void TranslateBar::setBlurBackdrop(Fn<QImage(QRect)> backdrop) {
+	_blur = std::make_unique<BlurBackground>(
+		_wrap.entity(),
+		[=] { return backdrop(_wrap.geometry()); },
+		[] { return st::historyComposeButtonBg->c; });
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		base::options::lookup<bool>(kOptionBlurEffects).changes()
+#ifdef Q_OS_WIN
+		, Platform::WallpaperBackdropChanges()
+#endif // Q_OS_WIN
+	) | rpl::on_next([=] {
+		setBackdropEnabled(BlurEffectsEnabled(_wrap.entity())
+#ifdef Q_OS_WIN
+			|| Window::UseWallpaperBackdrop()
+#endif // Q_OS_WIN
+		);
+		_wrap.entity()->update();
+	}, lifetime());
+}
+
+void TranslateBar::invalidateBlurBackdrop() {
+	if (_blur) {
+		_blur->invalidate();
+	}
+}
+
+void TranslateBar::setBackdropEnabled(bool enabled) {
+	_wrap.entity()->setAttribute(Qt::WA_OpaquePaintEvent, !enabled);
+}
+
 void TranslateBar::setShadowGeometryPostprocess(
 		Fn<QRect(QRect)> postprocess) {
 	_shadowGeometryPostprocess = std::move(postprocess);
@@ -292,7 +331,9 @@ void TranslateBar::setup(not_null<History*> history) {
 
 	button->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
-		Painter(button).fillRect(clip, st::historyComposeButtonBg);
+		if (button->testAttribute(Qt::WA_OpaquePaintEvent)) {
+			Painter(button).fillRect(clip, st::historyComposeButtonBg);
+		}
 	}, button->lifetime());
 
 	button->setClickedCallback([=] {

@@ -899,9 +899,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_xenon_show_fps_about" = "Show UI repaint FPS, the average since enabling, and minimum and maximum over the last second. Idle windows may show zero FPS.";
 "lng_settings_xenon_blur_effects" = "Blur effects";
 "lng_settings_xenon_realtime_blur" = "Real-time blur";
+"lng_settings_xenon_realtime_blur_linux_about" = "Real-time blur can reduce scrolling performance on Linux.";
 "lng_settings_xenon_blur_intensity" = "Blur intensity";
 "lng_settings_xenon_wallpaper_backdrop" = "Desktop wallpaper background";
 "lng_settings_xenon_wallpaper_backdrop_about" = "Use your desktop wallpaper behind the interface. Windows behind Telegram are not shown.";
+"lng_settings_xenon_mica_backdrop" = "Windows Mica background";
+"lng_settings_xenon_mica_backdrop_about" = "Use the Windows Mica background and system title bar. With Mica, pop-up blur uses a snapshot. Restart Telegram to apply changes.";
 "lng_settings_xenon_wallpaper_blur" = "Wallpaper blur strength";
 "lng_settings_xenon_wallpaper_tint_opacity" = "Wallpaper dimming opacity";
 "lng_settings_xenon_empty" = "Nothing here";

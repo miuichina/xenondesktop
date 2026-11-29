@@ -25,6 +25,8 @@ class SessionController;
 
 namespace HistoryView {
 
+class BlurBackground;
+
 class TranslateBar final {
 public:
 	TranslateBar(
@@ -38,6 +40,9 @@ public:
 	void raise();
 	void finishAnimating();
 	[[nodiscard]] Ui::RpWidget *backgroundWidget() { return _wrap.entity(); }
+	void setBackdropEnabled(bool enabled);
+	void setBlurBackdrop(Fn<QImage(QRect)> backdrop);
+	void invalidateBlurBackdrop();
 
 	void setShadowGeometryPostprocess(Fn<QRect(QRect)> postprocess);
 
@@ -68,6 +73,7 @@ private:
 	const not_null<History*> _history;
 	Ui::SlideWrap<> _wrap;
 	std::unique_ptr<Ui::PlainShadow> _shadow;
+	std::unique_ptr<BlurBackground> _blur;
 	Fn<QRect(QRect)> _shadowGeometryPostprocess;
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	rpl::variable<LanguageId> _overridenTo;

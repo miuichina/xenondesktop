@@ -8,6 +8,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_inner_widget.h"
 #include "ui/custom_badge.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
 #include "dialogs/ui/chat_search_in.h"
@@ -322,7 +326,18 @@ InnerWidget::InnerWidget(
 	+ st::defaultDialogRow.padding.left())
 , _childListShown(std::move(childListShown))
 , _freezeTimer([=] { _shownList->unfreeze(); update(); }) {
-	setAttribute(Qt::WA_OpaquePaintEvent, true);
+#ifdef Q_OS_WIN
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		Platform::WallpaperBackdropChanges()
+	) | rpl::on_next([=] {
+		setAttribute(Qt::WA_OpaquePaintEvent, !Platform::MicaBackdropActive(this));
+		_rowsScrollCache.clear();
+		update();
+	}, lifetime());
+#else
+	setAttribute(Qt::WA_OpaquePaintEvent);
+#endif // Q_OS_WIN
 	setAccessibleName(tr::lng_recent_chats(tr::now));
 
 	_communityViewable.setRepaint([=] { update(); });
@@ -1319,6 +1334,15 @@ void InnerWidget::paint(Painter &p, QRect clip, bool backdrop) {
 					if (view) {
 						view->resetLastPaintGeometry();
 					}
+#ifdef Q_OS_WIN
+					const auto wallpaperScope = Platform::WallpaperPaintScope(this, true);
+					if (Platform::MicaBackdropActive(this)) {
+						const auto ratio = image.devicePixelRatio();
+						image = QImage(image.size(), QImage::Format_ARGB32_Premultiplied);
+						image.setDevicePixelRatio(ratio);
+						image.fill(Qt::transparent);
+					}
+#endif // Q_OS_WIN
 					auto q = Painter(&image);
 					q.setInactive(p.inactive());
 					Ui::RowPainter::Paint(q, row, nullptr, context);
@@ -3979,13 +4003,19 @@ void InnerWidget::paintAnimatedPreview(
 		return;
 	}
 	if (cached.band.size() != size) {
-		cached.band = QImage(size, QImage::Format_RGB32);
+		cached.band = QImage(size, QImage::Format_ARGB32_Premultiplied);
 		cached.band.setDevicePixelRatio(ratio);
 		cached.bandDirty = true;
 	}
 	if (cached.bandDirty) {
 		cached.bandDirty = false;
+#ifdef Q_OS_WIN
+		cached.band.fill(Platform::MicaBackdropActive(this)
+			? QColor(Qt::transparent)
+			: st::dialogsBg->c);
+#else
 		cached.band.fill(st::dialogsBg->c);
+#endif // Q_OS_WIN
 		auto q = Painter(&cached.band);
 		q.setInactive(p.inactive());
 		q.translate(-geometry.topLeft());

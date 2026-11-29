@@ -241,7 +241,8 @@ Widget::Widget(
 	.under = object_ptr<MenuUnderButton>(_searchControls),
 })
 , _searchForNarrowLayout(_searchControls, st::dialogsSearchForNarrowFilters)
-, _search(_searchControls, st::dialogsFilter, tr::lng_dlg_filter())
+, _searchStyle(std::make_unique<style::InputField>(st::dialogsFilter))
+, _search(_searchControls, *_searchStyle, tr::lng_dlg_filter())
 , _chooseFromUser(
 	_searchControls,
 	object_ptr<Ui::IconButton>(this, st::dialogsSearchFrom))
@@ -303,14 +304,13 @@ Widget::Widget(
 	_headerBlur = std::make_unique<HistoryView::BlurBackground>(
 		_searchControls.data(),
 		[=] { return renderBlurBackdrop(_searchControls->geometry(), true); },
-		[] { return st::dialogsBg->c; },
-		-1.f,
-		[=] {
-			const auto distance = std::max(_searchControls->height(), 1);
-			const auto progress = std::clamp(_scroll->scrollTop() / float64(distance), 0., 1.);
-			// Smoothstep reaches zero and full strength without a sharp edge.
-			return float(progress * progress * (3. - 2. * progress));
-		});
+		[] { return st::dialogsBg->c; });
+	_headerBlur->setRadiusStrength([=] {
+		const auto distance = std::max(_searchControls->height(), 1);
+		const auto progress = std::clamp(_scroll->scrollTop() / float64(distance), 0., 1.);
+		// Smoothstep reaches zero and full strength without a sharp edge.
+		return float(progress * progress * (3. - 2. * progress));
+	});
 	_inner->backdropChanges() | rpl::on_next([=](QRect area) {
 		if (area.isEmpty()) {
 			invalidateBlurBackdrop();
@@ -337,7 +337,7 @@ Widget::Widget(
 	}, lifetime());
 	rpl::merge(
 #ifdef Q_OS_WIN
-		Platform::WallpaperPositionChanges(),
+		Platform::WallpaperBackdropChanges(),
 #endif
 		style::PaletteChanged(),
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
@@ -345,6 +345,25 @@ Widget::Widget(
 	) | rpl::on_next([=] {
 		_headerBlurImage = QImage();
 		invalidateBlurBackdrop();
+	}, lifetime());
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		style::PaletteChanged(),
+		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes()
+	) | rpl::on_next([=] {
+		const auto enabled = HistoryView::BlurEffectsEnabled(this);
+		auto fill = st::dialogsFilter.textBg->c;
+		auto active = st::dialogsFilter.textBgActive->c;
+		fill.setAlphaF(fill.alphaF() * 0.35);
+		active.setAlphaF(active.alphaF() * 0.45);
+		_searchBlurFill.update(fill);
+		_searchBlurFillActive.update(active);
+		// Keep the rounded field tint and show the header's live blur underneath.
+		_searchStyle->textBg = enabled ? _searchBlurFill.color() : st::dialogsFilter.textBg;
+		_searchStyle->textBgActive = enabled
+			? _searchBlurFillActive.color()
+			: st::dialogsFilter.textBgActive;
+		_search->update();
 	}, lifetime());
 
 	_lockUnlock->toggle(false, anim::type::instant);
@@ -5062,7 +5081,7 @@ QImage Widget::renderBlurBackdrop(QRect area, bool fullResolution) {
 			std::max(int(std::ceil(area.width() * scale)), 1),
 			std::max(int(std::ceil(bandHeight * scale)), 1)),
 		QImage::Format_ARGB32_Premultiplied);
-	image.fill(st::dialogsBg->c);
+	image.fill(Qt::transparent);
 	Painter p(&image);
 	p.scale(image.width() / float64(area.width()), image.height() / float64(bandHeight));
 	p.translate(-area.x(), padding - area.y());
@@ -5077,13 +5096,19 @@ QImage Widget::renderBlurBackdrop(QRect area, bool fullResolution) {
 	p.setClipRect(clip);
 	auto &cache = _blurContentCache[
 		_subsectionTopBar && area == _subsectionTopBar->geometry() ? 1 : 0];
-	cache.paint(p, clip, scale, [&](Painter &p, QRect cachedArea) {
+	const auto paintContent = [&](Painter &p, QRect cachedArea) {
 #ifdef Q_OS_WIN
 		const auto wallpaperScope = Platform::WallpaperPaintScope(
 			_inner, true, p.worldTransform());
 #endif
 		_inner->paintBackdrop(p, cachedArea);
-	});
+	};
+	if (Ui::BackgroundUsesDeviceCoordinates
+		&& Ui::BackgroundUsesDeviceCoordinates(this)) {
+		paintContent(p, clip);
+	} else {
+		cache.paint(p, clip, scale, paintContent);
+	}
 	return image;
 }
 
@@ -5093,7 +5118,7 @@ void Widget::invalidateBlurBackdrop(bool contentChanged) {
 			cache.invalidate();
 		}
 	}
-	if (!base::options::value<bool>(HistoryView::kOptionBlurEffects)) {
+	if (!HistoryView::BlurEffectsEnabled(this)) {
 		return;
 	}
 	_headerBlurImage = QImage();

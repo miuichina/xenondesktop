@@ -18,9 +18,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "base/crc32hash.h"
 #include "base/options.h"
+#include "crl/crl_on_main.h"
 #include "ui/style/style_core_palette.h"
 #include "ui/window_palette.h"
 #include "ui/painter.h"
+#include "ui/layers/layer_widget.h"
 #include "ui/image/image_prepare.h"
 #include <QtCore/QTimer>
 #include <map>
@@ -75,38 +77,30 @@ namespace {
 constexpr auto kKeepActiveForTrayIcon = crl::time(500);
 
 constexpr auto kWallpaperRefreshDelay = crl::time(80);
+constexpr auto kWallpaperMoveInterval = crl::time(33);
 
-rpl::event_stream<> WallpaperPositionChanged;
+rpl::event_stream<> WallpaperBackdropChanged;
 
 thread_local QWidget *WallpaperPaintWidget = nullptr;
 thread_local auto WallpaperRasterPaint = false;
 thread_local auto WallpaperRasterTransform = QTransform();
 
-// QWidget geometry can lag behind WM_MOVE during the native move loop.
-QPoint WallpaperGlobalPosition(QWidget *widget) {
-	const auto top = widget->window();
-	// Hidden popup snapshots use the requested Qt position before the native
-	// popup has moved there. Only main-window dragging needs native coordinates.
-	if (!dynamic_cast<MainWindow*>(top)) {
-		return widget->mapToGlobal(QPoint());
-	}
-	auto point = POINT{};
-	// Never force native creation from WM_MOVE: Windows sends it while
-	// Qt is still constructing the platform window.
-	const auto hwnd = reinterpret_cast<HWND>(top->internalWinId());
-	const auto screen = top->screen();
+QPoint WallpaperWindowPosition(QWidget *window) {
+	// Qt can report the previous position during the native move loop.
+	const auto screen = window->screen();
 	const auto native = screen
 		? screen->nativeInterface<QNativeInterface::QWindowsScreen>() : nullptr;
+	const auto hwnd = reinterpret_cast<HWND>(window->internalWinId());
+	auto point = POINT{};
 	auto monitor = MONITORINFO{ .cbSize = sizeof(MONITORINFO) };
-	if (!hwnd || !ClientToScreen(hwnd, &point) || !native
+	if (!hwnd || !native || !ClientToScreen(hwnd, &point)
 		|| !GetMonitorInfo(native->handle(), &monitor)) {
-		return widget->mapToGlobal(QPoint());
+		return window->mapToGlobal(QPoint());
 	}
-	const auto ratio = top->devicePixelRatioF();
+	const auto ratio = window->devicePixelRatioF();
 	return screen->geometry().topLeft() + QPoint(
 		qRound((point.x - monitor.rcMonitor.left) / ratio),
-		qRound((point.y - monitor.rcMonitor.top) / ratio))
-		+ widget->mapTo(top, QPoint());
+		qRound((point.y - monitor.rcMonitor.top) / ratio));
 }
 
 class WallpaperBackground final {
@@ -117,7 +111,7 @@ public:
 		_tints.clear();
 	}
 
-	QBrush brush(QWidget *widget, QColor color, int minimumOpacity) {
+	QBrush brush(QPoint position, QColor color, int minimumOpacity) {
 		if (base::options::value<int>(Window::kOptionWallpaperTintOpacity) >= 100) {
 			return QBrush(color);
 		}
@@ -140,7 +134,7 @@ public:
 			i = _tints.emplace(key, QPixmap::fromImage(image)).first;
 		}
 		auto result = QBrush(i->second);
-		const auto origin = _geometry.topLeft() - WallpaperGlobalPosition(widget);
+		const auto origin = _geometry.topLeft() - position;
 		auto transform = QTransform();
 		transform.translate(origin.x(), origin.y());
 		transform.scale(
@@ -417,20 +411,23 @@ bool EventFilter::mainWindowEvent(
 		}
 	} return false;
 
+	case WM_DWMCOMPOSITIONCHANGED:
 	case WM_SETTINGCHANGE:
 	case WM_DISPLAYCHANGE: {
 		_window->refreshWallpaper();
 	} return false;
 
-	case WM_ENTERSIZEMOVE: {
-		_window->repaintWallpaperPosition();
-	} return false;
-
 	case WM_MOVE: {
 		_window->positionUpdated();
-		if (Window::UseWallpaperBackdrop()) {
-			_window->repaintWallpaperPosition();
-		}
+		_window->queueWallpaperMove();
+	} return false;
+
+	case WM_ENTERSIZEMOVE: {
+		_window->setWallpaperInteractiveMove(true);
+	} return false;
+
+	case WM_EXITSIZEMOVE: {
+		_window->setWallpaperInteractiveMove(false);
 	} return false;
 
 	case WM_DWMSENDICONICTHUMBNAIL: {
@@ -553,8 +550,12 @@ struct MainWindow::Private {
 	EventFilter filter;
 	WallpaperBackground wallpaper;
 	QTimer wallpaperRefresh;
-	bool wallpaperRepainting = false;
-	QPoint wallpaperPosition;
+	QTimer wallpaperMove;
+	std::optional<QPoint> wallpaperPosition;
+	bool wallpaperInteractiveMove = false;
+	bool micaActive = false;
+	bool micaRemovedLayeredStyle = false;
+	crl::time wallpaperLastMove = 0;
 	ComPtr<ViewManagement::IUIViewSettings> viewSettings;
 };
 
@@ -599,7 +600,8 @@ void MainWindow::BitmapPointer::reset(HBITMAP value) {
 }
 
 MainWindow::MainWindow(not_null<Window::Controller*> controller)
-: Window::MainWindow(controller)
+: Window::MainWindow(controller,
+	MicaBackdropSupported() && Window::UseWallpaperBackdrop())
 , _private(std::make_unique<Private>(this))
 , _taskbarHiderWindow(std::make_unique<QWindow>()) {
 	qApp->installNativeEventFilter(&_private->filter);
@@ -616,10 +618,23 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 	}, lifetime());
 
 	setupPreviewPasscodeLock();
+	_private->wallpaperMove.setSingleShot(true);
+	_private->wallpaperMove.setTimerType(Qt::PreciseTimer);
+	QObject::connect(&_private->wallpaperMove, &QTimer::timeout, this, [=] {
+		queueWallpaperMove();
+	});
+	sizeValue() | rpl::skip(1) | rpl::on_next([=] {
+		if (Window::UseWallpaperBackdrop() && !wallpaperInteractiveMove()) {
+			WallpaperBackdropChanged.fire({});
+		}
+	}, lifetime());
 	_private->wallpaperRefresh.setSingleShot(true);
 	_private->wallpaperRefresh.setInterval(kWallpaperRefreshDelay);
 	QObject::connect(&_private->wallpaperRefresh, &QTimer::timeout, this, [=] {
+		updateMicaBackdrop();
 		_private->wallpaper.invalidate();
+		_private->wallpaperPosition.reset();
+		WallpaperBackdropChanged.fire({});
 		Ui::ForceFullRepaint(this);
 	});
 	rpl::merge(
@@ -629,6 +644,9 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 		style::PaletteChanged()
 	) | rpl::on_next([=] {
 		_private->wallpaperRefresh.start();
+	}, lifetime());
+	windowActiveValue() | rpl::skip(1) | rpl::on_next([=] {
+		crl::on_main(this, [=] { updateMicaBackdrop(); });
 	}, lifetime());
 	QObject::connect(qApp, &QGuiApplication::screenAdded, this, [=] {
 		refreshWallpaper();
@@ -669,7 +687,10 @@ void MainWindow::setupNativeWindowFrame() {
 		std::move(nativeFrame),
 		Window::Theme::IsNightModeValue()
 	) | rpl::skip(1) | rpl::on_next([=](bool native, bool night) {
-		validateWindowTheme(native, night);
+		const auto paletteScope = style::main_palette::Override(Ui::WindowPaletteFor(bodyWidget()));
+		validateWindowTheme(native || micaBackdropActive(),
+			micaBackdropActive() ? st::windowBg->c.lightnessF() < 0.5 : night);
+		refreshWallpaper();
 	}, lifetime());
 }
 
@@ -927,41 +948,141 @@ void MainWindow::initHook() {
 	validateWindowTheme(
 		Core::App().settings().nativeWindowFrame(),
 		Window::Theme::IsNightMode());
+	updateMicaBackdrop();
 }
 
-rpl::producer<> WallpaperPositionChanges() {
-	return WallpaperPositionChanged.events();
+rpl::producer<> WallpaperBackdropChanges() {
+	return WallpaperBackdropChanged.events();
 }
 
-void MainWindow::repaintWallpaperPosition() {
-	if (!Window::UseWallpaperBackdrop() || _private->wallpaperRepainting
-		|| !psHwnd() || !isVisible()
-		|| !windowHandle() || !windowHandle()->handle()) {
+bool MicaBackdropSupported() {
+	static const auto supported = QOperatingSystemVersion::current().microVersion() >= 22621;
+	return supported;
+}
+
+bool MainWindow::micaBackdropActive() const {
+	return _private->micaActive;
+}
+
+void MainWindow::updateMicaBackdrop() {
+	if (!_hWnd || !MicaBackdropSupported() || !windowHandle()) {
 		return;
 	}
-	const auto position = WallpaperGlobalPosition(this);
-	if (_private->wallpaperPosition == position) {
-		return;
-	}
-	_private->wallpaperPosition = position;
-	_private->wallpaperRepainting = true;
-	WallpaperPositionChanged.fire({});
-	// Invalidate Qt's backing store too: WM_PAINT alone may reuse its pixels.
-	for (const auto child : findChildren<QWidget*>()) {
-		if (child->isVisible()) {
-			child->update();
+	const auto enable = Window::UseWallpaperBackdrop()
+		&& windowHandle()->format().hasAlpha();
+	if (enable) {
+		const auto style = GetWindowLongPtr(_hWnd, GWL_EXSTYLE);
+		if (style & WS_EX_LAYERED) {
+			SetLastError(ERROR_SUCCESS);
+			if (!SetWindowLongPtr(_hWnd, GWL_EXSTYLE, style & ~WS_EX_LAYERED)
+				&& GetLastError() != ERROR_SUCCESS) {
+				return;
+			}
+			_private->micaRemovedLayeredStyle = true;
+		}
+		const auto paletteScope = style::main_palette::Override(Ui::WindowPaletteFor(bodyWidget()));
+		const auto dark = BOOL(st::windowBg->c.lightnessF() < 0.5);
+		DwmSetWindowAttribute(_hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+		const auto margins = MARGINS{ -1, -1, -1, -1 };
+		const auto kind = DWMSBT_MAINWINDOW;
+		if (SUCCEEDED(DwmExtendFrameIntoClientArea(_hWnd, &margins))
+			&& SUCCEEDED(DwmSetWindowAttribute(
+				_hWnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind, sizeof(kind)))) {
+			if (!std::exchange(_private->micaActive, true)) {
+				setAttribute(Qt::WA_OpaquePaintEvent, false);
+				setNativeFrame(true);
+				recountGeometryConstraints();
+				LOG(("Window Backdrop: system Mica enabled."));
+			}
+			auto palette = this->palette();
+			palette.setColor(QPalette::Window, Qt::transparent);
+			setPalette(palette);
+			setAttribute(Qt::WA_OpaquePaintEvent, false);
+			const auto color = COLORREF(DWMWA_COLOR_DEFAULT);
+			DwmSetWindowAttribute(_hWnd, DWMWA_CAPTION_COLOR, &color, sizeof(color));
+			DwmSetWindowAttribute(_hWnd, DWMWA_TEXT_COLOR, &color, sizeof(color));
+			return;
 		}
 	}
-	repaint();
-	_private->wallpaperRepainting = false;
+	if (_private->micaActive || _private->micaRemovedLayeredStyle || enable) {
+		const auto kind = DWMSBT_NONE;
+		DwmSetWindowAttribute(_hWnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind, sizeof(kind));
+		const auto margins = MARGINS{};
+		DwmExtendFrameIntoClientArea(_hWnd, &margins);
+		if (_private->micaRemovedLayeredStyle) {
+			const auto style = GetWindowLongPtr(_hWnd, GWL_EXSTYLE);
+			SetWindowLongPtr(_hWnd, GWL_EXSTYLE, style | WS_EX_LAYERED);
+			_private->micaRemovedLayeredStyle = false;
+		}
+		if (std::exchange(_private->micaActive, false)) {
+			setNativeFrame(Core::App().settings().nativeWindowFrame());
+			recountGeometryConstraints();
+		}
+	}
 }
 
 void MainWindow::refreshWallpaper() {
 	_private->wallpaperRefresh.start();
 }
 
+bool MainWindow::wallpaperInteractiveMove() const {
+	return _private->wallpaperInteractiveMove && Window::UseWallpaperBackdrop()
+		&& !micaBackdropActive();
+}
+
+void MainWindow::setWallpaperInteractiveMove(bool moving) {
+	if (!moving && Window::UseWallpaperBackdrop() && !micaBackdropActive()) {
+		_private->wallpaperMove.stop();
+		_private->wallpaperLastMove = 0;
+		queueWallpaperMove();
+		_private->wallpaperInteractiveMove = false;
+		WallpaperBackdropChanged.fire({});
+	} else {
+		_private->wallpaperInteractiveMove = moving;
+	}
+}
+
+void MainWindow::queueWallpaperMove() {
+	if (!Window::UseWallpaperBackdrop() || micaBackdropActive()
+		|| !isVisible() || !internalWinId()) {
+		return;
+	}
+	const auto now = crl::now();
+	const auto remaining = kWallpaperMoveInterval - (now - _private->wallpaperLastMove);
+	if (remaining > 0) {
+		if (!_private->wallpaperMove.isActive()) {
+			_private->wallpaperMove.start(int(remaining));
+		}
+		return;
+	}
+	const auto position = WallpaperWindowPosition(this);
+	if (_private->wallpaperPosition == position) {
+		return;
+	}
+	_private->wallpaperMove.stop();
+	_private->wallpaperPosition = position;
+	_private->wallpaperLastMove = now;
+	if (!wallpaperInteractiveMove()) {
+		WallpaperBackdropChanged.fire({});
+	}
+	const auto queuePaint = [](auto &self, QWidget *widget) -> void {
+		widget->update();
+		for (const auto object : widget->children()) {
+			const auto child = qobject_cast<QWidget*>(object);
+			if (child && !child->isWindow() && child->isVisible()
+				&& child->updatesEnabled()) {
+				self(self, child);
+			}
+		}
+	};
+	queuePaint(queuePaint, this);
+}
+
 QBrush MainWindow::wallpaperBrush(QWidget *widget, QColor color, int minimumOpacity) {
-	return _private->wallpaper.brush(widget, color, minimumOpacity);
+	const auto position = (widget->window() == this && _private->wallpaperPosition)
+		? *_private->wallpaperPosition + widget->mapTo(this, QPoint())
+		: widget->mapToGlobal(QPoint());
+	return _private->wallpaper.brush(position, color, minimumOpacity);
 }
 
 namespace {
@@ -980,6 +1101,18 @@ MainWindow *WallpaperWindow(QWidget *widget) {
 		}
 	}
 	return nullptr;
+}
+
+bool MicaVisibleBehind(QWidget *widget, MainWindow *window) {
+	if (widget->window() != window) {
+		return false;
+	}
+	for (; widget != window; widget = widget->parentWidget()) {
+		if (dynamic_cast<Ui::LayerStackWidget*>(widget)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 QBrush ResolveWallpaperBrush(
@@ -1006,12 +1139,24 @@ QBrush ResolveWallpaperBrush(
 		|| (!dynamic_cast<const QWidget*>(p.device()) && !WallpaperRasterPaint)) {
 		return brush;
 	}
+	const auto device = dynamic_cast<QWidget*>(p.device());
+	const auto widget = device ? device : WallpaperPaintWidget;
+	const auto window = WallpaperWindow(widget);
+	if (!window) {
+		return brush;
+	}
 	// Dimming overlays must darken the wallpaper without introducing theme hue.
 	if (source && (source->get() == st::layerBg.get()
 		|| source->get() == st::slideFadeOutBg.get())) {
 		return QBrush(QColor(0, 0, 0, brush.color().alpha()));
 	}
+	const auto plainDialogsBackground = !source
+		&& brush.style() == Qt::SolidPattern
+		&& brush.color() == st::dialogsBg->c;
 	const auto hover = [&] {
+		if (plainDialogsBackground) {
+			return false;
+		}
 		for (const auto color : { st::windowBgOver, st::dialogsBgOver,
 			st::contactsBgOver, st::menuBgOver,
 			st::dialogsBgActive, st::sideBarBgActive, st::lightButtonBgOver }) {
@@ -1038,16 +1183,14 @@ QBrush ResolveWallpaperBrush(
 				return true;
 			}
 		}
-		return !source && brush.style() == Qt::SolidPattern
-			&& brush.color() == st::dialogsBg->c;
+		return plainDialogsBackground;
 	}();
-	if (!background && !hover) {
-		return brush;
+	if (window->micaBackdropActive()) {
+		return background && !hover && MicaVisibleBehind(widget, window)
+			? QBrush(Qt::NoBrush)
+			: brush;
 	}
-	const auto device = dynamic_cast<const QWidget*>(p.device());
-	const auto widget = device ? const_cast<QWidget*>(device) : WallpaperPaintWidget;
-	const auto window = WallpaperWindow(widget);
-	if (!window) {
+	if (!background && !hover) {
 		return brush;
 	}
 	// Use one base tint across panels; preserve distinct hover/selection states.
@@ -1061,6 +1204,22 @@ QBrush ResolveWallpaperBrush(
 
 } // namespace
 
+bool WallpaperInteractiveMove(QWidget *widget) {
+	if (!Window::UseWallpaperBackdrop()) {
+		return false;
+	}
+	const auto window = WallpaperWindow(widget);
+	return window && window->wallpaperInteractiveMove();
+}
+
+bool MicaBackdropActive(QWidget *widget) {
+	if (!Window::UseWallpaperBackdrop() || !MicaBackdropSupported()) {
+		return false;
+	}
+	const auto window = WallpaperWindow(widget);
+	return window && window->micaBackdropActive();
+}
+
 WallpaperPaintScope::WallpaperPaintScope(
 		QWidget *widget,
 		bool raster,
@@ -1069,7 +1228,8 @@ WallpaperPaintScope::WallpaperPaintScope(
 , _previousRaster(WallpaperRasterPaint)
 , _previousTransform(WallpaperRasterTransform) {
 	WallpaperPaintWidget = widget;
-	WallpaperRasterPaint = raster;
+	WallpaperRasterPaint = raster
+		|| (_previousRaster && MicaBackdropActive(widget));
 	WallpaperRasterTransform = transform;
 	Ui::BackgroundBrushOverride = &ResolveWallpaperBrush;
 	Ui::BackgroundRenderOverride = [](QWidget *widget, QTransform transform)
@@ -1077,7 +1237,10 @@ WallpaperPaintScope::WallpaperPaintScope(
 		return std::make_unique<WallpaperPaintScope>(widget, true, transform);
 	};
 	Ui::BackgroundUsesDeviceCoordinates = [](QWidget *widget) {
-		return Window::UseWallpaperBackdrop() && WallpaperWindow(widget);
+		const auto window = Window::UseWallpaperBackdrop()
+			? WallpaperWindow(widget)
+			: nullptr;
+		return window && !window->micaBackdropActive();
 	};
 }
 
@@ -1095,6 +1258,12 @@ bool PaintWallpaperBackground(QPainter &p, QRect area, QColor tint) {
 	const auto window = WallpaperWindow(WallpaperPaintWidget);
 	if (!window) {
 		return false;
+	}
+	if (window->micaBackdropActive()) {
+		if (!MicaVisibleBehind(WallpaperPaintWidget, window)) {
+			p.fillRect(area, tint);
+		}
+		return true;
 	}
 	auto brush = window->wallpaperBrush(WallpaperPaintWidget, st::windowBg->c);
 	brush.setTransform(brush.transform() * WallpaperRasterTransform * p.worldTransform().inverted());

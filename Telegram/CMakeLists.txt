@@ -25,7 +25,10 @@ get_filename_component(src_loc SourceFiles REALPATH)
 get_filename_component(res_loc Resources REALPATH)
 
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS WidgetsPrivate)
-set_property(SOURCE ${src_loc}/ui/effects/text_input_animation.cpp APPEND PROPERTY
+set_property(SOURCE
+    ${src_loc}/mainwindow.cpp
+    ${src_loc}/ui/effects/text_input_animation.cpp
+    APPEND PROPERTY
     INCLUDE_DIRECTORIES $<TARGET_PROPERTY:Qt${QT_VERSION_MAJOR}::WidgetsPrivate,INTERFACE_INCLUDE_DIRECTORIES>
 )
 

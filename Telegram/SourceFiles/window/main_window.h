@@ -69,7 +69,7 @@ inline constexpr auto kOptionWallpaperBlur = "xenon-wallpaper-blur";
 
 class MainWindow : public Ui::RpWindow {
 public:
-	explicit MainWindow(not_null<Controller*> controller);
+	explicit MainWindow(not_null<Controller*> controller, bool translucent = false);
 	virtual ~MainWindow();
 
 	[[nodiscard]] Window::Controller &controller() const {

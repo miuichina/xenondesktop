@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/effects/layer_backdrop.h"
+#include "ui/painter.h"
 
 #include "ui/image/image_prepare.h"
 #include "ui/layers/layer_widget.h"
@@ -19,6 +20,44 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QGuiApplication>
 
 namespace Ui {
+
+QImage BlurBackdropImage(QImage image, int radius) {
+	if (!image.hasAlphaChannel()) {
+		return Images::BlurLargeImage(std::move(image), radius);
+	}
+	image = std::move(image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	auto alpha = QImage(image.size(), QImage::Format_RGB32);
+	auto opaque = true;
+	for (auto y = 0; y != image.height(); ++y) {
+		const auto source = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+		const auto row = reinterpret_cast<QRgb*>(alpha.scanLine(y));
+		for (auto x = 0; x != image.width(); ++x) {
+			const auto value = qAlpha(source[x]);
+			row[x] = qRgb(value, value, value);
+			opaque = opaque && (value == 255);
+		}
+	}
+	image = Images::BlurLargeImage(std::move(image), radius);
+	if (opaque) {
+		return std::move(image).convertToFormat(QImage::Format_RGB32);
+	}
+	alpha = Images::BlurLargeImage(std::move(alpha), radius);
+	for (auto y = 0; y != image.height(); ++y) {
+		const auto source = reinterpret_cast<const QRgb*>(alpha.constScanLine(y));
+		const auto row = reinterpret_cast<QRgb*>(image.scanLine(y));
+		for (auto x = 0; x != image.width(); ++x) {
+			const auto value = qRed(source[x]);
+			row[x] = qRgba(
+				std::min(qRed(row[x]), value),
+				std::min(qGreen(row[x]), value),
+				std::min(qBlue(row[x]), value),
+				value);
+		}
+	}
+	return image;
+}
+
+
 namespace {
 
 constexpr auto kCacheBackgroundFastTimeout = crl::time(200);
@@ -43,16 +82,16 @@ auto CapturingDepth = 0;
 		QRect(QPoint(), image.size() / image.devicePixelRatio()),
 		OverlayColor(alpha));
 	p.end();
-	return Images::DitherImage(
-		Images::BlurLargeImage(
-			std::move(image).scaled(
-				size / scale,
-				Qt::IgnoreAspectRatio,
-				Qt::SmoothTransformation),
-			24).scaled(
-				size,
-				Qt::IgnoreAspectRatio,
-				Qt::SmoothTransformation));
+	auto result = BlurBackdropImage(
+		std::move(image).scaled(
+			size / scale,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation),
+		24).scaled(
+			size,
+			Qt::IgnoreAspectRatio,
+			Qt::SmoothTransformation);
+	return result.hasAlphaChannel() ? result : Images::DitherImage(result);
 }
 
 // WHY: the stack's private BackgroundWidget also shadows the hidden view's
@@ -167,6 +206,9 @@ QImage CaptureUnderLayer(
 	const auto restore = gsl::finally([] {
 		--CapturingDepth;
 	});
+	const auto backgroundScope = BackgroundRenderOverride
+		? BackgroundRenderOverride(target.data(), QTransform())
+		: nullptr;
 	auto p = QPainter(&image);
 	RenderWidget(p, target.data(), QPoint(), capture, QWidget::IgnoreMask);
 	const auto children = DirectChildren(target.data());
@@ -259,6 +301,20 @@ void LayerBackdrop::invalidate() {
 void LayerBackdrop::paint(QPainter &p) const {
 	const auto target = _owner->rect();
 	const auto faded = _fade.value(1.);
+	if (_image.hasAlphaChannel() || _back.hasAlphaChannel()) {
+		p.save();
+		const auto opacity = p.opacity();
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		if (faded < 1.) {
+			p.setOpacity(opacity * (1. - faded));
+			p.drawImage(target, _back);
+			p.setCompositionMode(QPainter::CompositionMode_Plus);
+		}
+		p.setOpacity(opacity * faded);
+		p.drawImage(target, _image);
+		p.restore();
+		return;
+	}
 	if (faded < 1.) {
 		const auto opacity = p.opacity();
 		const auto shown = opacity * faded;

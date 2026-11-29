@@ -168,7 +168,10 @@ public:
 		not_null<Window::SessionController*> controller);
 
 	void historyLoaded();
-	void setupBarBlur(not_null<Ui::RpWidget*> target, const style::color &tint);
+	void setupBarBlur(
+		not_null<Ui::RpWidget*> target,
+		const style::color &tint,
+		Fn<void(bool)> backdropEnabled = nullptr);
 
 	[[nodiscard]] bool preventsClose(Fn<void()> &&continueCallback) const;
 
@@ -603,9 +606,11 @@ private:
 	[[nodiscard]] bool textExceedsMaxSize() const;
 	void orderWidgets();
 	[[nodiscard]] QImage blurBackdrop();
-	[[nodiscard]] QImage renderBlurBackdrop(QRect area);
+	[[nodiscard]] QImage renderBlurBackdrop(QRect area, bool fullResolution = false);
 	void invalidateBlurBackdrop(bool contentChanged = true);
 	void updateComposeBlur();
+	[[nodiscard]] float composeBlurStrength() const;
+	void paintComposeBackground(Painter &p, QRect area);
 	void createComposeBlurSurface();
 	[[nodiscard]] QRect fieldBackgroundRect() const;
 
@@ -907,6 +912,7 @@ private:
 	QImage _blurBackdrop;
 	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
 	QImage _composeBlurBackdrop;
+	HistoryView::BlurRasterCache _composeBlurRaster;
 	QImage _composeBlurForeground;
 	HistoryView::TopBarBlurFrame _composeBlurFrame;
 	std::unique_ptr<Ui::RpWidgetWrap> _composeBlurSurface;

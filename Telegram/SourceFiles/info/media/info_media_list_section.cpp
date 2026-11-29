@@ -16,11 +16,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 
 namespace Info::Media {
-namespace {
-
-constexpr auto kFloatingHeaderAlpha = 0.9;
-
-} // namespace
 
 ListSection::ListSection(Type type, not_null<ListSectionDelegate*> delegate)
 : _type(type)
@@ -340,34 +335,35 @@ void ListSection::paint(
 	}
 }
 
-void ListSection::paintFloatingHeader(
-		Painter &p,
+QRect ListSection::floatingHeaderRect(
 		int visibleTop,
-		int outerWidth) {
-	if (!_hasFloatingHeader) {
-		return;
-	}
+		int outerWidth) const {
 	const auto headerTop = st::infoMediaHeaderPosition.y() / 2;
-	if (visibleTop <= (_top + headerTop)) {
-		return;
-	}
 	const auto header = headerHeight();
-	const auto headerLeft = st::infoMediaHeaderPosition.x();
+	if (!_hasFloatingHeader || !header || visibleTop <= (_top + headerTop)) {
+		return {};
+	}
 	const auto floatingTop = std::min(
 		visibleTop,
 		bottom() - header + headerTop);
+	return QRect(0, floatingTop, outerWidth, header);
+}
+
+void ListSection::paintFloatingHeader(
+		Painter &p,
+		QRect rect,
+		const style::color &bg) const {
+	const auto headerTop = st::infoMediaHeaderPosition.y() / 2;
+	const auto headerLeft = st::infoMediaHeaderPosition.x();
 	p.save();
-	p.resetTransform();
-	p.setOpacity(kFloatingHeaderAlpha);
-	p.fillRect(QRect(0, floatingTop, outerWidth, header), st::boxBg);
-	p.setOpacity(1.0);
+	p.fillRect(rect, bg);
 	p.setPen(st::infoMediaHeaderFg);
 	_header.drawLeftElided(
 		p,
 		headerLeft,
-		floatingTop + headerTop,
-		outerWidth - 2 * headerLeft,
-		outerWidth);
+		rect.y() + headerTop,
+		rect.width() - 2 * headerLeft,
+		rect.width());
 	p.restore();
 }
 

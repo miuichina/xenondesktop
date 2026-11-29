@@ -26,7 +26,10 @@ public:
 
 	HWND psHwnd() const;
 	void refreshWallpaper();
-	void repaintWallpaperPosition();
+	void queueWallpaperMove();
+	void setWallpaperInteractiveMove(bool moving);
+	[[nodiscard]] bool wallpaperInteractiveMove() const;
+	[[nodiscard]] bool micaBackdropActive() const;
 	[[nodiscard]] QBrush wallpaperBrush(QWidget *widget, QColor color, int minimumOpacity = 0);
 
 	void updateWindowIcon() override;
@@ -83,6 +86,7 @@ private:
 	void setupPreviewPasscodeLock();
 	void updateTaskbarAndIconCounters();
 	void validateWindowTheme(bool native, bool night);
+	void updateMicaBackdrop();
 
 	void forceIconRefresh();
 	void destroyCachedIcons();
@@ -110,7 +114,10 @@ private:
 
 };
 
-[[nodiscard]] rpl::producer<> WallpaperPositionChanges();
+[[nodiscard]] rpl::producer<> WallpaperBackdropChanges();
+[[nodiscard]] bool MicaBackdropSupported();
+[[nodiscard]] bool MicaBackdropActive(QWidget *widget);
+[[nodiscard]] bool WallpaperInteractiveMove(QWidget *widget);
 
 class WallpaperPaintScope final : public Ui::BackgroundRenderScope {
 public:

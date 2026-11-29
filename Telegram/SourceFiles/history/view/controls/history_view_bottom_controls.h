@@ -10,6 +10,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_changes.h"
 #include "ui/rp_widget.h"
 
+namespace style {
+struct FlatButton;
+} // namespace style
+
 class History;
 class PeerData;
 
@@ -29,6 +33,8 @@ class IconButton;
 } // namespace Ui
 
 namespace HistoryView {
+
+class BlurBackground;
 
 enum class BottomControlsMode {
 	History,
@@ -61,6 +67,8 @@ public:
 		BottomControlsDescriptor descriptor);
 	~BottomControls();
 
+	void setBlurBackdrop(Fn<QImage(QRect)> backdrop, Fn<float()> radiusStrength);
+	void invalidateBlurBackdrop();
 	void setCanSendMessages(bool value);
 	void setTopic(Data::ForumTopic *topic);
 	void applyPeerUpdate(Data::PeerUpdate::Flags flags);
@@ -119,6 +127,9 @@ private:
 	Data::SavedSublist * const _sublist = nullptr;
 	const BottomControlsMode _mode = BottomControlsMode::History;
 
+	std::unique_ptr<style::FlatButton> _composeStyle;
+	std::unique_ptr<style::FlatButton> _unblockStyle;
+	std::unique_ptr<BlurBackground> _blur;
 	std::unique_ptr<Ui::FlatButton> _unblock;
 	std::unique_ptr<Ui::FlatButton> _botStart;
 	std::unique_ptr<Ui::FlatButton> _joinChannel;

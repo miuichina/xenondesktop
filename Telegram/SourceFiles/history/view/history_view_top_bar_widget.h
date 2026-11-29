@@ -232,6 +232,7 @@ private:
 	Fn<QImage()> _blurBackdrop;
 	QImage _blurForeground;
 	TopBarBlurFrame _blurFrame;
+	BlurRasterCache _blurRaster;
 	std::unique_ptr<Ui::RpWidgetWrap> _blurSurface;
 	bool _blurGpuFailed = false;
 	bool _blurCreatePending = false;

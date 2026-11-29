@@ -56,6 +56,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/mac/global_menu_mac.h"
 #endif // Q_OS_MACOS
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include <QtCore/QOperatingSystemVersion>
 #include <QtCore/QMimeData>
 #include <QtGui/QWindow>
@@ -78,7 +82,12 @@ using Core::WindowPosition;
 	return screen ? screen->availableGeometry() : QRect();
 }
 
-[[nodiscard]] bool NativeFrameEnabled() {
+[[nodiscard]] bool NativeFrameEnabled([[maybe_unused]] QWidget *window) {
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(window)) {
+		return true;
+	}
+#endif // Q_OS_WIN
 	return Ui::Platform::NativeWindowFrameSupported()
 		&& Core::App().settings().nativeWindowFrame();
 }
@@ -438,8 +447,8 @@ bool UseWallpaperBackdrop() {
 	return OptionWallpaperBackdrop.relevant() && OptionWallpaperBackdrop.value();
 }
 
-MainWindow::MainWindow(not_null<Controller*> controller)
-: Ui::RpWindow(false)
+MainWindow::MainWindow(not_null<Controller*> controller, bool translucent)
+: Ui::RpWindow(translucent)
 , _controller(controller)
 , _positionUpdatedTimer([=] { savePosition(); })
 , _outdated(Ui::CreateOutdatedBar(body(), cWorkingDir()))
@@ -719,7 +728,16 @@ void MainWindow::updatePalette() {
 	Ui::ForceFullRepaint(this);
 
 	auto p = palette();
+#ifdef Q_OS_WIN
+	p.setColor(QPalette::Window, Platform::MicaBackdropActive(this)
+		? QColor(Qt::transparent)
+		: st::windowBg->c);
+	if (Platform::MicaBackdropActive(this)) {
+		setAttribute(Qt::WA_OpaquePaintEvent, false);
+	}
+#else
 	p.setColor(QPalette::Window, st::windowBg->c);
+#endif // Q_OS_WIN
 	setPalette(p);
 }
 
@@ -750,7 +768,7 @@ int MainWindow::computeMinHeight() const {
 }
 
 void MainWindow::refreshTitleWidget() {
-	if (NativeFrameEnabled()) {
+	if (NativeFrameEnabled(this)) {
 		setNativeFrame(true);
 		if (Platform::NativeTitleRequiresShadow()) {
 			_titleShadow.create(this);
@@ -906,14 +924,14 @@ void MainWindow::firstShow() {
 	setGeometry(geometry);
 	rememberOwnBodyMargins(geometry);
 	show();
-	if (NativeFrameEnabled()) {
+	if (NativeFrameEnabled(this)) {
 		// Frame margins counted before show() can be another screen's.
 		InvokeQueued(this, [=] { correctFirstGeometry(); });
 	}
 }
 
 void MainWindow::correctFirstGeometry() {
-	if (!NativeFrameEnabled()
+	if (!NativeFrameEnabled(this)
 		|| isHidden()
 		|| (windowState() & ~Qt::WindowActive)) {
 		return;

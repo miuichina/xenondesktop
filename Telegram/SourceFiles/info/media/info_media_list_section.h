@@ -52,7 +52,8 @@ public:
 		QRect clip,
 		int outerWidth) const;
 
-	void paintFloatingHeader(Painter &p, int visibleTop, int outerWidth);
+	[[nodiscard]] QRect floatingHeaderRect(int visibleTop, int outerWidth) const;
+	void paintFloatingHeader(Painter &p, QRect rect, const style::color &bg) const;
 
 private:
 	[[nodiscard]] int headerHeight() const;

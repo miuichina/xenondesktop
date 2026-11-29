@@ -15,6 +15,7 @@ namespace HistoryView {
 inline constexpr auto kOptionRealtimeBlur = "xenon-realtime-blur";
 
 [[nodiscard]] bool IsBlurSnapshotActive();
+[[nodiscard]] bool BlurEffectsEnabled(QWidget *widget);
 
 class BlurSnapshot final {
 public:
@@ -43,6 +44,12 @@ struct TopBarBlurFrame {
 	float backdropOpacity = 1.f;
 	float cropTop = 0.f;
 	float cropHeight = 1.f;
+};
+
+struct BlurRasterCache {
+	QImage image;
+	qint64 sourceKey = 0;
+	int radius = 0;
 };
 
 [[nodiscard]] bool UpdateBlurFrame(
@@ -91,7 +98,8 @@ void PaintBlurBackdrop(
 	QImage backdrop,
 	QColor tint,
 	float tintOpacity = -1.f,
-	float strength = 1.f);
+	float strength = 1.f,
+	BlurRasterCache *cache = nullptr);
 
 [[nodiscard]] std::unique_ptr<Ui::RpWidgetWrap> CreateTopBarBlur(
 	QWidget *parent,
@@ -108,6 +116,7 @@ public:
 		Fn<float()> strength = nullptr);
 	~BlurBackground();
 	void invalidate();
+	void setRadiusStrength(Fn<float()> strength);
 
 private:
 	void paint();
@@ -117,13 +126,16 @@ private:
 	Fn<QColor()> _tint;
 	float _tintOpacity = -1.f;
 	Fn<float()> _strength;
+	Fn<float()> _radiusStrength;
 	QImage _image;
 	QImage _original;
 	QImage _raster;
+	std::vector<QImage> _blurLevels;
 	qint64 _surfaceImageKey = 0;
 	QColor _surfaceTint;
 	float64 _surfaceOpacity = -1.;
 	float _surfaceFade = -1.f;
+	float _surfaceRadiusStrength = -1.f;
 	float _rasterStrength = -1.f;
 	QColor _rasterTint;
 	float64 _rasterOpacity = -1.;

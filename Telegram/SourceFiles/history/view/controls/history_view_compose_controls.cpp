@@ -1477,16 +1477,21 @@ ComposeControls::~ComposeControls() {
 	session().api().request(_inlineBotResolveRequestId).cancel();
 }
 
-void ComposeControls::setBlurBackdrop(Fn<QImage(QRect)> backdrop) {
+void ComposeControls::setBlurBackdrop(
+		Fn<QImage(QRect)> backdrop,
+		Fn<float()> radiusStrength) {
 	_blur = std::make_unique<BlurBackground>(
 		_wrap.get(),
 		[=] { return backdrop(_wrap->geometry()); },
 		[=] { return _st.bg->c; });
+	if (radiusStrength) {
+		_blur->setRadiusStrength(std::move(radiusStrength));
+	}
 	rpl::merge(
 		rpl::single(rpl::empty_value()),
 		base::options::lookup<bool>(kOptionBlurEffects).changes()
 	) | rpl::on_next([=] {
-		const auto enabled = base::options::value<bool>(kOptionBlurEffects);
+		const auto enabled = BlurEffectsEnabled(_wrap.get());
 		_fieldStyle->textBg = enabled ? st::transparent : _st.field.textBg;
 		_fieldStyle->textBgActive = enabled ? st::transparent : _st.field.textBgActive;
 		_field->setAttribute(Qt::WA_OpaquePaintEvent, !enabled);
@@ -5880,6 +5885,9 @@ void ComposeControls::updateAttachBotsMenu() {
 }
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
+	if (_blur && !_backgroundRect && BlurEffectsEnabled(_wrap.get())) {
+		return;
+	}
 	if (_backgroundRect) {
 		auto hq = PainterHighQualityEnabler(p);
 		p.setBrush(_st.bg);

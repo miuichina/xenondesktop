@@ -432,14 +432,16 @@ HistoryWidget::HistoryWidget(
 #endif
 	rpl::merge(
 #ifdef Q_OS_WIN
-		Platform::WallpaperPositionChanges(),
+		Platform::WallpaperBackdropChanges(),
 #endif
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
 		base::options::lookup<int>(HistoryView::kOptionBlurIntensity).changes()
 	) | rpl::on_next([=] {
-		_blurBackdrop = QImage();
-		_composeBlurBackdrop = QImage();
-		updateField();
+		invalidateBlurBackdrop(false);
+		// The field also updates its styling when blur effects are disabled.
+		if (!HistoryView::BlurEffectsEnabled(this)) {
+			updateField();
+		}
 	}, lifetime());
 	_scroll->setOverscrollTypes(
 		Ui::ElasticScroll::OverscrollType::Real,
@@ -10122,7 +10124,9 @@ void HistoryWidget::setupTranslateBar() {
 		_topBars.get(),
 		controller(),
 		_history);
-	setupBarBlur(_translateBar->backgroundWidget(), st::historyComposeButtonBg);
+	_translateBar->setBlurBackdrop([=](QRect area) {
+		return renderBlurBackdrop(area.translated(_topBars->pos()));
+	});
 
 	controller()->adaptive().oneColumnValue(
 	) | rpl::on_next([=, raw = _translateBar.get()](bool one) {
@@ -11853,11 +11857,21 @@ void HistoryWidget::updateField() {
 		return;
 	}
 	_repaintFieldScheduled = true;
-	const auto fieldAreaTop = _scroll->y() + _scroll->height();
+	const auto fieldAreaTop = std::min(
+		_scroll->y() + _scroll->height(),
+		fieldBackgroundRect().y());
 	rtlupdate(0, fieldAreaTop, width(), height() - fieldAreaTop);
 }
 
 QRect HistoryWidget::fieldBackgroundRect() const {
+	const auto action = !_muteUnmute->isHidden()
+		? _muteUnmute.data()
+		: !_joinChannel->isHidden()
+		? _joinChannel.data()
+		: nullptr;
+	if (action) {
+		return QRect(0, action->y(), width(), action->height());
+	}
 	auto backy = _field->y() - st::historySendPadding;
 	auto backh = fieldHeight() + 2 * st::historySendPadding;
 	if (_editMsgId
@@ -11876,7 +11890,6 @@ void HistoryWidget::drawField(
 		Painter &p,
 		const QRect &rect,
 		bool background) {
-	_repaintFieldScheduled = false;
 	const auto area = fieldBackgroundRect();
 	const auto backy = area.y();
 	const auto hasForward = readyToForward();
@@ -11884,21 +11897,7 @@ void HistoryWidget::drawField(
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
 	if (background) {
-#ifdef Q_OS_WIN
-		if (!Platform::PaintWallpaperBackground(p, area, st::windowBg->c)) {
-			p.fillRect(area, st::historyReplyBg);
-		}
-#else
-		p.fillRect(area, st::historyReplyBg);
-#endif
-		if (base::options::value<bool>(HistoryView::kOptionBlurEffects)
-			&& _field->isVisible() && !isRecording()) {
-			if (_composeBlurBackdrop.isNull()) {
-				_composeBlurBackdrop = renderBlurBackdrop(area);
-			}
-			HistoryView::PaintBlurBackdrop(
-				p, area, _composeBlurBackdrop, st::historyReplyBg->c);
-		}
+		paintComposeBackground(p, area);
 	}
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
@@ -12163,7 +12162,10 @@ bool HistoryWidget::paintShowAnimationFrame() {
 	return false;
 }
 
-void HistoryWidget::setupBarBlur(not_null<Ui::RpWidget*> target, const style::color &tint) {
+void HistoryWidget::setupBarBlur(
+		not_null<Ui::RpWidget*> target,
+		const style::color &tint,
+		Fn<void(bool)> backdropEnabled) {
 	if (target->property("chatBarBlurInstalled").toBool()) {
 		return;
 	}
@@ -12185,7 +12187,7 @@ void HistoryWidget::setupBarBlur(not_null<Ui::RpWidget*> target, const style::co
 			auto area = QRect(
 				that->mapFromGlobal(background->mapToGlobal(QPoint())),
 				background->size());
-			if (target == that->controller()->widget()->titleWidget()) {
+			if (area.top() < that->_topBar->y()) {
 				// Above the chat there are no message pixels to sample. Continue
 				// the header's backdrop instead of showing an unrelated flat strip.
 				area.moveTop(that->_topBar->mapTo(that, QPoint()).y());
@@ -12211,12 +12213,16 @@ void HistoryWidget::setupBarBlur(not_null<Ui::RpWidget*> target, const style::co
 		, base::options::lookup<bool>(Window::kOptionWallpaperBackdrop).changes()
 #endif
 	) | rpl::on_next([=] {
-		const auto enabled = base::options::value<bool>(HistoryView::kOptionBlurEffects)
+		const auto enabled = HistoryView::BlurEffectsEnabled(this)
 #ifdef Q_OS_WIN
 			|| Window::UseWallpaperBackdrop()
 #endif
 			;
 		target->setProperty("chatBarBlurActive", enabled);
+		target->setAttribute(Qt::WA_OpaquePaintEvent, !enabled);
+		if (backdropEnabled) {
+			backdropEnabled(enabled);
+		}
 		background->setVisible(enabled);
 		target->update();
 		blur->invalidate();
@@ -12224,18 +12230,21 @@ void HistoryWidget::setupBarBlur(not_null<Ui::RpWidget*> target, const style::co
 }
 
 void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
-	_barBlurUpdates.fire({});
+	_blurBackdrop = QImage();
+	_composeBlurBackdrop = QImage();
 	if (contentChanged) {
 		for (auto &cache : _blurContentCache) {
 			cache.invalidate();
 		}
 	}
-	if (!base::options::value<bool>(HistoryView::kOptionBlurEffects)) {
+	_barBlurUpdates.fire({});
+	if (_translateBar) {
+		_translateBar->invalidateBlurBackdrop();
+	}
+	_topBar->update();
+	if (!HistoryView::BlurEffectsEnabled(this)) {
 		return;
 	}
-	_blurBackdrop = QImage();
-	_composeBlurBackdrop = QImage();
-	_topBar->update();
 	updateField();
 	if (_pinnedBar) {
 		_pinnedBar->invalidateBlurBackdrop();
@@ -12249,13 +12258,14 @@ QImage HistoryWidget::blurBackdrop() {
 	return _blurBackdrop;
 }
 
-QImage HistoryWidget::renderBlurBackdrop(QRect area) {
+QImage HistoryWidget::renderBlurBackdrop(QRect area, bool fullResolution) {
 	if (!_list || _scroll->isHidden() || !_historyInited || area.isEmpty()) {
 		return QImage();
 	}
 	const auto padding = st::topBarBlurRadius;
 	const auto bandHeight = area.height() + 2 * padding;
-	const auto scale = devicePixelRatioF() / HistoryView::BlurTextureDownscale();
+	const auto scale = devicePixelRatioF()
+		/ (fullResolution ? 1. : HistoryView::BlurTextureDownscale());
 	auto image = QImage(
 		QSize(
 			std::max(int(std::ceil(area.width() * scale)), 1),
@@ -12283,23 +12293,71 @@ QImage HistoryWidget::renderBlurBackdrop(QRect area) {
 		p.translate(origin);
 		p.setClipRect(clip.translated(-origin));
 		auto &cache = _blurContentCache[area.center().y() < height() / 2 ? 0 : 1];
-		cache.paint(p, clip.translated(-origin), scale, [&](Painter &p, QRect area) {
+		const auto contentClip = clip.translated(-origin);
+		const auto paintContent = [&](Painter &p, QRect area) {
 #ifdef Q_OS_WIN
 			const auto wallpaperScope = Platform::WallpaperPaintScope(
 				_list, true, p.worldTransform());
 #endif
 			_list->paintBackdrop(p, area);
-		});
+		};
+		if (Ui::BackgroundUsesDeviceCoordinates
+			&& Ui::BackgroundUsesDeviceCoordinates(this)) {
+			paintContent(p, contentClip);
+		} else {
+			cache.paint(p, contentClip, scale, paintContent);
+		}
 	}
 	return image;
 }
 
+float HistoryWidget::composeBlurStrength() const {
+	const auto distance = std::max(0, _scroll->scrollTopMax() - _scroll->scrollTop());
+	const auto progress = std::clamp(distance / float64(std::max(st::topBarHeight, 1)), 0., 1.);
+	return float(progress * progress * (3. - 2. * progress));
+}
+
+void HistoryWidget::paintComposeBackground(Painter &p, QRect area) {
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(this) && !HistoryView::IsBlurSnapshotActive()) {
+		p.save();
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.QPainter::fillRect(area, Qt::transparent);
+		p.restore();
+	} else if (!Platform::PaintWallpaperBackground(p, area, st::windowBg->c)) {
+		p.fillRect(area, st::historyReplyBg);
+	}
+#else
+	p.fillRect(area, st::historyReplyBg);
+#endif // Q_OS_WIN
+	const auto strength = composeBlurStrength();
+	if (strength > 0.f
+		&& HistoryView::BlurEffectsEnabled(this)
+		&& (_field->isVisible() || _muteUnmute->isVisible() || _joinChannel->isVisible())
+		&& !isRecording()) {
+		if (_composeBlurBackdrop.isNull()) {
+			_composeBlurBackdrop = renderBlurBackdrop(area);
+		}
+		HistoryView::PaintBlurBackdrop(p, area, _composeBlurBackdrop,
+			st::historyReplyBg->c, -1.f, strength, &_composeBlurRaster);
+	}
+}
+
 void HistoryWidget::updateComposeBlur() {
+	if (HistoryView::IsBlurSnapshotActive()) {
+		return;
+	}
 	const auto area = fieldBackgroundRect();
-	const auto enabled = base::options::value<bool>(HistoryView::kOptionBlurEffects)
+	const auto enabled = HistoryView::BlurEffectsEnabled(this)
 		&& _list && !_scroll->isHidden() && _historyInited
 		&& _field->isVisible() && !isSearching() && !isRecording()
 		&& !_showAnimation && !area.isEmpty();
+	const auto strength = composeBlurStrength();
+	const auto gpuEnabled = enabled && (strength > 0.f)
+#ifdef Q_OS_WIN
+		&& !Window::UseWallpaperBackdrop()
+#endif // Q_OS_WIN
+		;
 	if (_composeBlurRect != area) {
 		_composeBlurRect = area;
 		_composeBlurBackdrop = QImage();
@@ -12307,19 +12365,18 @@ void HistoryWidget::updateComposeBlur() {
 	_tabbedSelectorToggle->setBackgroundVisible(!enabled);
 	const auto transparent = enabled
 #ifdef Q_OS_WIN
-		|| Window::UseWallpaperBackdrop()
+		|| (Window::UseWallpaperBackdrop() && !Platform::MicaBackdropActive(this))
 #endif
 		;
 	_fieldStyle->textBg = transparent ? st::transparent : st::historyComposeAreaBg;
 	_fieldStyle->textBgActive = _fieldStyle->textBg;
 	_field->setAttribute(Qt::WA_OpaquePaintEvent, !transparent);
-	if (enabled && !_composeBlurGpuFailed
-		&& !_composeBlurSurface && !_composeBlurCreatePending
-		&& !HistoryView::IsBlurSnapshotActive()) {
+	if (gpuEnabled && !_composeBlurGpuFailed
+		&& !_composeBlurSurface && !_composeBlurCreatePending) {
 		_composeBlurCreatePending = true;
 		crl::on_main(this, [=] {
 			_composeBlurCreatePending = false;
-			if (base::options::value<bool>(HistoryView::kOptionBlurEffects)
+			if (HistoryView::BlurEffectsEnabled(this)
 				&& !_composeBlurGpuFailed) {
 				createComposeBlurSurface();
 				updateField();
@@ -12328,9 +12385,8 @@ void HistoryWidget::updateComposeBlur() {
 	}
 	if (_composeBlurSurface) {
 		_composeBlurSurface->rpWidget()->setGeometry(area);
-		_composeBlurSurface->rpWidget()->setVisible(
-			enabled && !HistoryView::IsBlurSnapshotActive());
-		if (enabled) {
+		_composeBlurSurface->rpWidget()->setVisible(gpuEnabled);
+		if (gpuEnabled) {
 			HistoryView::UpdateBlurForeground(
 				_composeBlurForeground,
 				area.size(),
@@ -12346,7 +12402,7 @@ void HistoryWidget::updateComposeBlur() {
 				_composeBlurBackdrop,
 				_composeBlurForeground,
 				st::historyReplyBg->c,
-				area.height());
+				area.height(), -1.f, strength);
 			if (HistoryView::UpdateBlurFrame(_composeBlurFrame, std::move(frame))) {
 				_composeBlurSurface->rpWidget()->update();
 			}
@@ -12374,6 +12430,10 @@ void HistoryWidget::createComposeBlurSurface() {
 }
 
 void HistoryWidget::paintEvent(QPaintEvent *e) {
+	if (!HistoryView::IsBlurSnapshotActive()
+		&& e->rect().intersects(fieldBackgroundRect())) {
+		_repaintFieldScheduled = false;
+	}
 	if (paintShowAnimationFrame()
 		|| controller()->contentOverlapped(this, e)) {
 		return;
@@ -12388,9 +12448,13 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 		this,
 		e->rect());
 
-	updateComposeBlur();
-	Painter p(this);
 	const auto clip = e->rect();
+	const auto composeArea = fieldBackgroundRect();
+	const auto paintsCompose = composeArea.intersects(clip);
+	if (paintsCompose) {
+		updateComposeBlur();
+	}
+	Painter p(this);
 	if (_list) {
 		const auto restrictionHidden = fieldOrDisabledShown()
 			|| isRecording();
@@ -12404,6 +12468,17 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 					drawField(p, clip);
 				}
 			}
+		}
+		else if (paintsCompose
+			&& (_field->isVisible() || _muteUnmute->isVisible() || _joinChannel->isVisible())
+			&& !isSearching()
+			&& (!_composeBlurSurface || _composeBlurSurface->rpWidget()->isHidden())
+			&& (HistoryView::BlurEffectsEnabled(this)
+#ifdef Q_OS_WIN
+				|| Window::UseWallpaperBackdrop()
+#endif // Q_OS_WIN
+				)) {
+			paintComposeBackground(p, composeArea);
 		}
 		if (_sendAs && !_sendAs->isHidden()
 			&& (!_canSendMessages || isMuteUnmute())) {

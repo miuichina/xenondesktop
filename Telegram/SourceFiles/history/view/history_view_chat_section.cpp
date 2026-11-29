@@ -583,15 +583,24 @@ ChatWidget::ChatWidget(
 		}
 		return _blurBackdrop;
 	});
+	const auto bottomBlurStrength = [=] {
+		const auto distance = std::max(0, _scroll->scrollTopMax() - _scroll->scrollTop());
+		const auto progress = std::clamp(
+			distance / float64(std::max(st::topBarHeight, 1)), 0., 1.);
+		return float(progress * progress * (3. - 2. * progress));
+	};
 	_composeControls->setBlurBackdrop([=](QRect area) {
 		return renderBlurBackdrop(area);
-	});
+	}, bottomBlurStrength);
+	_bottom->setBlurBackdrop([=](QRect area) {
+		return renderBlurBackdrop(area);
+	}, bottomBlurStrength);
 	_inner->heightValue() | rpl::on_next([=] {
 		invalidateBlurBackdrop();
 	}, lifetime());
 	rpl::merge(
 #ifdef Q_OS_WIN
-		Platform::WallpaperPositionChanges(),
+		Platform::WallpaperBackdropChanges(),
 #endif
 		base::options::lookup<bool>(kOptionBlurEffects).changes(),
 		base::options::lookup<int>(kOptionBlurIntensity).changes()
@@ -5043,13 +5052,20 @@ QImage ChatWidget::renderBlurBackdrop(QRect area) {
 		p.translate(origin);
 		p.setClipRect(clip.translated(-origin));
 		auto &cache = _blurContentCache[area.center().y() < height() / 2 ? 0 : 1];
-		cache.paint(p, clip.translated(-origin), scale, [&](Painter &p, QRect area) {
+		const auto contentClip = clip.translated(-origin);
+		const auto paintContent = [&](Painter &p, QRect area) {
 #ifdef Q_OS_WIN
 			const auto wallpaperScope = Platform::WallpaperPaintScope(
 				_inner, true, p.worldTransform());
 #endif
 			_inner->paintBackdrop(p, area);
-		});
+		};
+		if (Ui::BackgroundUsesDeviceCoordinates
+			&& Ui::BackgroundUsesDeviceCoordinates(this)) {
+			paintContent(p, contentClip);
+		} else {
+			cache.paint(p, contentClip, scale, paintContent);
+		}
 	}
 	return image;
 }
@@ -5060,12 +5076,13 @@ void ChatWidget::invalidateBlurBackdrop(bool contentChanged) {
 			cache.invalidate();
 		}
 	}
-	if (!base::options::value<bool>(kOptionBlurEffects)) {
+	if (!BlurEffectsEnabled(this)) {
 		return;
 	}
 	_blurBackdrop = QImage();
 	_topBar->update();
 	_composeControls->invalidateBlurBackdrop();
+	_bottom->invalidateBlurBackdrop();
 	if (_topControls) {
 		_topControls->invalidateBlurBackdrop();
 	}

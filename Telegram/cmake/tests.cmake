@@ -128,15 +128,17 @@ target_include_directories(test_blur_transition PRIVATE ${src_loc})
 target_compile_features(test_blur_transition PRIVATE cxx_std_20)
 add_test(NAME blur_transition COMMAND test_blur_transition)
 
-if (WIN32)
-    add_executable(test_windows_acrylic ${src_loc}/tests/test_windows_acrylic.cpp)
-    target_compile_features(test_windows_acrylic PRIVATE cxx_std_20)
-    target_link_libraries(test_windows_acrylic PRIVATE dwmapi user32)
-    add_test(NAME windows_acrylic COMMAND test_windows_acrylic)
-    set_tests_properties(windows_acrylic PROPERTIES SKIP_RETURN_CODE 77)
-endif()
 
 add_executable(test_blur_kernel ${src_loc}/tests/test_blur_kernel.cpp)
 target_include_directories(test_blur_kernel PRIVATE ${src_loc})
 target_compile_features(test_blur_kernel PRIVATE cxx_std_20)
 add_test(NAME blur_kernel COMMAND test_blur_kernel)
+
+add_executable(test_wallpaper_paint ${src_loc}/tests/test_wallpaper_paint.cpp)
+init_target(test_wallpaper_paint "(tests)")
+target_link_libraries(test_wallpaper_paint PRIVATE
+    desktop-app::lib_ui
+    desktop-app::external_qt
+    desktop-app::external_qt_static_plugins)
+set_target_properties(test_wallpaper_paint PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME wallpaper_paint COMMAND test_wallpaper_paint)

@@ -22,6 +22,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class ChannelData;
 
+namespace style {
+struct InputField;
+} // namespace style
+
 namespace MTP {
 class Error;
 } // namespace MTP
@@ -361,6 +365,9 @@ private:
 		object_ptr<Ui::AbstractButton> under;
 	} _mainMenu;
 	object_ptr<Ui::IconButton> _searchForNarrowLayout;
+	std::unique_ptr<style::InputField> _searchStyle;
+	style::owned_color _searchBlurFill{ Qt::transparent };
+	style::owned_color _searchBlurFillActive{ Qt::transparent };
 	object_ptr<Ui::InputField> _search;
 	object_ptr<Ui::FadeWrapScaled<Ui::IconButton>> _chooseFromUser;
 	object_ptr<Ui::FadeWrapScaled<Ui::IconButton>> _jumpToDate;

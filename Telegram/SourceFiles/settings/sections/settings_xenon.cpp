@@ -34,6 +34,10 @@
 #include "window/window_fps_counter.h"
 #include "window/window_session_controller.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 
@@ -281,6 +285,9 @@ const auto kMeta = BuildHelper({
 			option->set(checked);
 		}, realtime->lifetime());
 	}
+#ifdef Q_OS_LINUX
+	builder.addDividerText(tr::lng_settings_xenon_realtime_blur_linux_about());
+#endif // Q_OS_LINUX
 	builder.scope([&] {
 		builder.addSubsectionTitle({
 			.id = u"xenon/blur_intensity"_q,
@@ -323,11 +330,14 @@ const auto kMeta = BuildHelper({
 
 #ifdef Q_OS_WIN
 	auto &wallpaperOption = base::options::lookup<bool>(Window::kOptionWallpaperBackdrop);
+	const auto mica = Platform::MicaBackdropSupported();
 	const auto wallpaper = builder.addButton({
 		.id = u"xenon/wallpaper_backdrop"_q,
-		.title = tr::lng_settings_xenon_wallpaper_backdrop(),
+		.title = mica
+			? tr::lng_settings_xenon_mica_backdrop()
+			: tr::lng_settings_xenon_wallpaper_backdrop(),
 		.toggled = rpl::single(wallpaperOption.value()),
-		.keywords = { u"wallpaper"_q, u"desktop"_q, u"blur"_q },
+		.keywords = { u"wallpaper"_q, u"desktop"_q, u"blur"_q, u"mica"_q },
 	});
 	if (wallpaper) {
 		wallpaper->toggledChanges() | rpl::on_next([
@@ -336,7 +346,9 @@ const auto kMeta = BuildHelper({
 			option->set(checked);
 		}, wallpaper->lifetime());
 	}
-	builder.addDividerText(tr::lng_settings_xenon_wallpaper_backdrop_about());
+	builder.addDividerText(mica
+		? tr::lng_settings_xenon_mica_backdrop_about()
+		: tr::lng_settings_xenon_wallpaper_backdrop_about());
 	builder.scope([&] {
 		builder.addSubsectionTitle({
 			.id = u"xenon/wallpaper_blur"_q,
@@ -408,7 +420,9 @@ const auto kMeta = BuildHelper({
 				.margin = st::settingsBigScalePadding,
 			};
 		});
-	}, wallpaper ? wallpaper->toggledValue() : rpl::producer<bool>(nullptr));
+	}, mica
+		? rpl::single(false)
+		: wallpaper ? wallpaper->toggledValue() : rpl::producer<bool>(nullptr));
 	builder.addDivider();
 #endif
 	auto &smoothScroll = base::options::lookup<bool>("xenon-smooth-scroll");

@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Ui {
 
+[[nodiscard]] QImage BlurBackdropImage(QImage image, int radius);
+
 class LayerWidget;
 class RpWidget;
 

@@ -188,7 +188,9 @@ public:
 	[[nodiscard]] PeerData *sendAsPeer() const;
 
 	void finishAnimating();
-	void setBlurBackdrop(Fn<QImage(QRect)> backdrop);
+	void setBlurBackdrop(
+		Fn<QImage(QRect)> backdrop,
+		Fn<float()> radiusStrength = nullptr);
 	void invalidateBlurBackdrop();
 
 	void move(int x, int y);

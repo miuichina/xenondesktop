@@ -50,6 +50,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 #include "styles/style_menu_icons.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include <QtGui/QtEvents>
 
 namespace Window {
@@ -126,6 +130,13 @@ void FiltersMenu::setup() {
 	_menu.setAccessibleName(tr::lng_main_menu(tr::now));
 
 	_outer.setAttribute(Qt::WA_OpaquePaintEvent);
+#ifdef Q_OS_WIN
+	_outer.setProperty("xenonMicaFolderRail", true);
+	if (Platform::MicaBackdropActive(&_outer)) {
+		_outer.setAttribute(Qt::WA_OpaquePaintEvent, false);
+		_menu.setAttribute(Qt::WA_OpaquePaintEvent, false);
+	}
+#endif // Q_OS_WIN
 	_outer.show();
 
 	// Keep the sidebar's Tab chain in visual order: the main menu button
@@ -137,9 +148,17 @@ void FiltersMenu::setup() {
 	_outer.paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		auto p = Painter(&_outer);
-		p.setPen(Qt::NoPen);
-		p.setBrush(st::windowFiltersButton.textBg);
-		p.drawRect(clip);
+		const auto &color = st::windowFiltersButton.textBg;
+		const auto background = Ui::ResolveBackgroundBrush(p, color, &color);
+		if (background.style() == Qt::NoBrush) {
+			// Parent propagation has already painted an opaque theme background.
+			// Clear that region in the backing store to expose the DWM material.
+			_outer.setAttribute(Qt::WA_OpaquePaintEvent, false);
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+			p.QPainter::fillRect(clip, Qt::transparent);
+		} else {
+			p.QPainter::fillRect(clip, background);
+		}
 	}, _outer.lifetime());
 
 	_parent->heightValue(
@@ -590,6 +609,11 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 			.customEmojiLoopLimit = isStatic ? -1 : 0,
 		}),
 		paused);
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(&_outer)) {
+		prepared->setAttribute(Qt::WA_OpaquePaintEvent, false);
+	}
+#endif // Q_OS_WIN
 	prepared->setLocked(locked);
 	prepared->setIsListItem(listItem);
 	prepared->setShowIcon(mode != Ui::ChatsFiltersTabsMode::TextOnly);

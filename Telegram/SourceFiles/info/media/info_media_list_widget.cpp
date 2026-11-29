@@ -1064,6 +1064,14 @@ auto ListWidget::foundItemInSection(
 void ListWidget::visibleTopBottomUpdated(
 		int visibleTop,
 		int visibleBottom) {
+	if (_visibleTop != visibleTop) {
+		for (const auto top : { _visibleTop, visibleTop }) {
+			const auto section = findSectionAfterTop(top);
+			if (section != _sections.end()) {
+				update(section->floatingHeaderRect(top, width()));
+			}
+		}
+	}
 	if (_visibleTop != visibleTop || _visibleBottom != visibleBottom) {
 		_rowsScrollCache.markScrolling();
 	}
@@ -1306,7 +1314,10 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		&_dragSelected,
 		_dragSelectAction
 	};
-	context.scrollCache = &_rowsScrollCache;
+	// Cached rows have a flat fill. The wallpaper must be sampled at paint time.
+	const auto textured = Ui::BackgroundUsesDeviceCoordinates
+		&& Ui::BackgroundUsesDeviceCoordinates(this);
+	context.scrollCache = textured ? nullptr : &_rowsScrollCache;
 	context.hoveredItem = _overLayout;
 	context.bg = _controller->listBackground();
 	if (_mouseAction == MouseAction::Reordering && _reorderState.item) {
@@ -1318,8 +1329,12 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		it->paint(p, context, clip.translated(0, -top), outerWidth);
 		p.translate(0, -top);
 	}
-	if (fromSectionIt != _sections.end()) {
-		fromSectionIt->paintFloatingHeader(p, _visibleTop, outerWidth);
+	const auto floating = findSectionAfterTop(_visibleTop);
+	if (floating != _sections.end()) {
+		const auto rect = floating->floatingHeaderRect(_visibleTop, outerWidth);
+		if (rect.intersects(clip)) {
+			floating->paintFloatingHeader(p, rect, context.bg);
+		}
 	}
 
 	if (_mouseAction == MouseAction::Reordering && _reorderState.item) {

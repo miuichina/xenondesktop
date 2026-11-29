@@ -41,6 +41,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text.h"
 #include "ui/text/text_options.h"
 #include "ui/painter.h"
+#ifdef Q_OS_WIN
+#include "window/main_window.h"
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
 #include "ui/unread_badge.h"
 #include "ui/unread_counter_format.h"
 #include "ui/controls/button_context_menu.h"
@@ -151,7 +155,19 @@ TopBarWidget::TopBarWidget(
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
+#ifdef Q_OS_WIN
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		Platform::WallpaperBackdropChanges()
+	) | rpl::on_next([=] {
+		setAttribute(Qt::WA_OpaquePaintEvent,
+			!_animatingMode && !Platform::MicaBackdropActive(this));
+		_blurRaster = {};
+		update();
+	}, lifetime());
+#else
 	setAttribute(Qt::WA_OpaquePaintEvent);
+#endif // Q_OS_WIN
 
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -566,8 +582,11 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 	updateConnectingState();
-	updateBlurSurface();
-	if (_blurSurface && !_blurSurface->rpWidget()->isHidden()) {
+	const auto snapshot = IsBlurSnapshotActive();
+	if (!snapshot) {
+		updateBlurSurface();
+	}
+	if (!snapshot && _blurSurface && !_blurSurface->rpWidget()->isHidden()) {
 		UpdateBlurForeground(
 			_blurForeground,
 			size(),
@@ -585,8 +604,9 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	}
 	Painter p(this);
 	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
-	if (OptionBlurEffects.value() && _blurBackdrop) {
-		PaintBlurBackdrop(p, rect(), _blurBackdrop(), st::topBarBg->c);
+	if (BlurEffectsEnabled(this) && _blurBackdrop) {
+		PaintBlurBackdrop(p, rect(), _blurBackdrop(), st::topBarBg->c,
+			-1.f, 1.f, &_blurRaster);
 	}
 	paintBarContent(p);
 }
@@ -601,8 +621,10 @@ void TopBarWidget::setBlurBackdrop(Fn<QImage()> backdrop) {
 }
 
 void TopBarWidget::updateBlurSurface() {
-	const auto enabled = OptionBlurEffects.value()
-		&& !IsBlurSnapshotActive()
+	const auto enabled = BlurEffectsEnabled(this)
+#ifdef Q_OS_WIN
+		&& !Window::UseWallpaperBackdrop()
+#endif // Q_OS_WIN
 		&& _blurBackdrop
 		&& !_animatingMode
 		&& !_blurGpuFailed
@@ -611,7 +633,7 @@ void TopBarWidget::updateBlurSurface() {
 		_blurCreatePending = true;
 		crl::on_main(this, [=] {
 			_blurCreatePending = false;
-			if (OptionBlurEffects.value() && !_blurGpuFailed) {
+			if (BlurEffectsEnabled(this) && !_blurGpuFailed) {
 				createBlurSurface();
 				update();
 			}
@@ -1461,9 +1483,13 @@ void TopBarWidget::setAnimatingMode(bool enabled) {
 	if (_animatingMode != enabled) {
 		_animatingMode = enabled;
 		if (_blurSurface) {
-			_blurSurface->rpWidget()->setVisible(!enabled && OptionBlurEffects.value());
+			_blurSurface->rpWidget()->setVisible(!enabled && BlurEffectsEnabled(this));
 		}
-		setAttribute(Qt::WA_OpaquePaintEvent, !_animatingMode);
+		setAttribute(Qt::WA_OpaquePaintEvent, !_animatingMode
+#ifdef Q_OS_WIN
+			&& !Platform::MicaBackdropActive(this)
+#endif // Q_OS_WIN
+		);
 		finishAnimating();
 	} else if (!enabled) {
 		finishAnimating();

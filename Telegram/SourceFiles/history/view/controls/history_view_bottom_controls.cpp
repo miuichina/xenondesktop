@@ -6,6 +6,14 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_bottom_controls.h"
+#include "history/view/history_view_top_bar_blur.h"
+#include "history/view/history_view_top_bar_widget.h"
+#include "base/options.h"
+
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#include "window/main_window.h"
+#endif // Q_OS_WIN
 
 #include "apiwrap.h"
 #include "boxes/star_gift_box.h"
@@ -48,7 +56,9 @@ BottomControls::BottomControls(
 , _repliesRootId(descriptor.repliesRootId)
 , _topic(descriptor.topic)
 , _sublist(descriptor.sublist)
-, _mode(descriptor.mode) {
+, _mode(descriptor.mode)
+, _composeStyle(std::make_unique<style::FlatButton>(st::historyComposeButton))
+, _unblockStyle(std::make_unique<style::FlatButton>(st::historyUnblock)) {
 	setupButtons();
 	setupOpenChatButton();
 	setupAboutHiddenAuthor();
@@ -56,6 +66,52 @@ BottomControls::BottomControls(
 }
 
 BottomControls::~BottomControls() = default;
+
+void BottomControls::setBlurBackdrop(
+		Fn<QImage(QRect)> backdrop,
+		Fn<float()> radiusStrength) {
+	_blur = std::make_unique<BlurBackground>(
+		this,
+		[=] { return backdrop(geometry()); },
+		[] { return st::historyReplyBg->c; });
+	_blur->setRadiusStrength(std::move(radiusStrength));
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		base::options::lookup<bool>(kOptionBlurEffects).changes(),
+		style::PaletteChanged()
+#ifdef Q_OS_WIN
+		, Platform::WallpaperBackdropChanges()
+#endif // Q_OS_WIN
+	) | rpl::on_next([=] {
+		const auto enabled = BlurEffectsEnabled(this)
+#ifdef Q_OS_WIN
+			|| Window::UseWallpaperBackdrop()
+#endif // Q_OS_WIN
+			;
+		_composeStyle->bgColor = enabled
+			? st::transparent
+			: st::historyComposeButton.bgColor;
+		_unblockStyle->bgColor = enabled
+			? st::transparent
+			: st::historyUnblock.bgColor;
+		update();
+		for (const auto button : {
+			_unblock.get(), _botStart.get(), _joinChannel.get(),
+			_joinGroup.get(), _muteUnmute.get(), _reportMessages.get(),
+			_openChatButton.get(),
+		}) {
+			if (button) {
+				button->update();
+			}
+		}
+	}, lifetime());
+}
+
+void BottomControls::invalidateBlurBackdrop() {
+	if (_blur) {
+		_blur->invalidate();
+	}
+}
 
 void BottomControls::setCanSendMessages(bool value) {
 	if (_canSendMessages == value) {
@@ -230,23 +286,23 @@ void BottomControls::setupButtons() {
 		_unblock = std::make_unique<Ui::FlatButton>(
 			this,
 			tr::lng_unblock_button(tr::now, tr::upper),
-			st::historyUnblock);
+			*_unblockStyle);
 		_botStart = std::make_unique<Ui::FlatButton>(
 			this,
 			tr::lng_bot_start(tr::now, tr::upper),
-			st::historyComposeButton);
+			*_composeStyle);
 		_joinChannel = std::make_unique<Ui::FlatButton>(
 			this,
 			tr::lng_profile_join_channel(tr::now, tr::upper),
-			st::historyComposeButton);
+			*_composeStyle);
 		_muteUnmute = std::make_unique<Ui::FlatButton>(
 			this,
 			tr::lng_channel_mute(tr::now, tr::upper),
-			st::historyComposeButton);
+			*_composeStyle);
 		_reportMessages = std::make_unique<Ui::FlatButton>(
 			this,
 			QString(),
-			st::historyComposeButton);
+			*_composeStyle);
 		_unblock->hide();
 		_botStart->hide();
 		_joinChannel->hide();
@@ -280,7 +336,7 @@ void BottomControls::setupButtons() {
 		_joinGroup = std::make_unique<Ui::FlatButton>(
 			this,
 			QString(),
-			st::historyComposeButton);
+			*_composeStyle);
 		_joinGroup->hide();
 		_joinGroup->setClickedCallback([=] {
 			_actionRequests.fire(BottomControlsAction::JoinGroup);
@@ -374,7 +430,7 @@ void BottomControls::setupOpenChatButton() {
 			: _sublist->sublistPeer()->isUser()
 			? tr::lng_saved_open_chat(tr::now)
 			: tr::lng_saved_open_group(tr::now)),
-		st::historyComposeButton);
+		*_composeStyle);
 
 	_openChatButton->setClickedCallback([=] {
 		_controller->showPeerHistory(

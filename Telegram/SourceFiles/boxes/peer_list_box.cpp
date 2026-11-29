@@ -2142,6 +2142,8 @@ crl::time PeerListContent::paintRow(
 
 	const auto activeElement = (active.index == index) ? active.element : 0;
 	if (_rowsScrollCache.scrolling()
+		&& !(Ui::BackgroundUsesDeviceCoordinates
+			&& Ui::BackgroundUsesDeviceCoordinates(this))
 		&& !selected
 		&& !activeElement
 		&& !row->elementsAnimating()

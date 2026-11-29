@@ -56,22 +56,63 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_setup_email.h"
 #include "window/window_media_preview.h"
 #include "styles/style_layers.h"
+#include "styles/palette.h"
 #include "styles/style_window.h"
 
 #include <QtGui/QWindow>
+#include <QtCore/QTimer>
+
+#ifndef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+#include <private/qwidget_p.h>
+#include <private/qwidgetrepaintmanager_p.h>
+#endif // !DESKTOP_APP_DISABLE_PRIVATE_QT_API
 
 namespace {
 
-class LayerBlur final {
+constexpr auto kBackdropFrameInterval = crl::time(16);
+
+bool LayerLiveBlurEnabled(QWidget *widget) {
+	return base::options::value<bool>(HistoryView::kOptionRealtimeBlur)
+		&& HistoryView::BlurEffectsEnabled(widget)
+#ifdef Q_OS_WIN
+		&& !Platform::MicaBackdropActive(widget)
+#endif // Q_OS_WIN
+		;
+}
+
+QImage GrabLayerBackdrop(not_null<QWidget*> widget) {
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(widget)) {
+		const auto snapshot = HistoryView::BlurSnapshot(widget);
+		const auto wallpaperScope = Platform::WallpaperPaintScope(widget, true);
+		auto image = QImage(widget->size() * widget->devicePixelRatioF(),
+			QImage::Format_ARGB32_Premultiplied);
+		image.setDevicePixelRatio(widget->devicePixelRatioF());
+		image.fill(Qt::transparent);
+		auto p = QPainter(&image);
+		Ui::RenderWidget(p, widget);
+		p.end();
+		return image;
+	}
+#endif // Q_OS_WIN
+	return HistoryView::GrabBlurSnapshot(widget).toImage();
+}
+
+class LayerBlur final : public QObject {
 public:
 	LayerBlur(
 		not_null<Ui::LayerStackWidget*> layer,
 		QImage backdrop,
+		Main::Session *session,
 		Fn<void()> closed);
+	~LayerBlur() override;
 
 private:
+	bool eventFilter(QObject *object, QEvent *event) override;
+	[[nodiscard]] bool isBackdropWidget(QWidget *widget) const;
 	void update();
 	void finish();
+	void scheduleBackdropRefresh();
 	void refreshBackdrop();
 
 	not_null<Ui::LayerStackWidget*> _layer;
@@ -81,6 +122,10 @@ private:
 	HistoryView::BlurBackground _blur;
 	Fn<void()> _closed;
 	Ui::Animations::Basic _animation;
+	QTimer _backdropRefresh;
+	crl::time _lastCapture = 0;
+	QRect _maskRect;
+	int _maskRadius = 0;
 	bool _wasAnimating = false;
 	bool _finished = false;
 	rpl::lifetime _lifetime;
@@ -90,6 +135,7 @@ private:
 LayerBlur::LayerBlur(
 		not_null<Ui::LayerStackWidget*> layer,
 		QImage backdrop,
+		[[maybe_unused]] Main::Session *session,
 		Fn<void()> closed)
 : _layer(layer)
 , _widget(layer->parentWidget())
@@ -103,18 +149,35 @@ LayerBlur::LayerBlur(
 , _closed(std::move(closed))
 , _animation([=](crl::time now) {
 	update();
-	if (base::options::value<bool>(HistoryView::kOptionRealtimeBlur)
-		&& base::options::value<bool>(HistoryView::kOptionBlurEffects)
-		&& (_transition.shown() || _transition.animating(now))) {
-		refreshBackdrop();
-		return true;
-	}
 	return _transition.animating(now);
 }) {
+	_backdropRefresh.setSingleShot(true);
+	_backdropRefresh.setTimerType(Qt::PreciseTimer);
+	QObject::connect(&_backdropRefresh, &QTimer::timeout, this, [this] {
+		if (_widget.isVisible()
 #ifdef Q_OS_WIN
-	Platform::WallpaperPositionChanges() | rpl::on_next([=] {
-		refreshBackdrop();
-		_widget.update();
+			&& !Platform::WallpaperInteractiveMove(&_widget)
+#endif // Q_OS_WIN
+			&& HistoryView::BlurEffectsEnabled(&_widget)) {
+			refreshBackdrop();
+		}
+	});
+	QCoreApplication::instance()->installEventFilter(this);
+#ifdef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+	if (session) {
+		// Qt may suppress Paint events for animated messages behind the layer.
+		session->data().viewRepaintRequest() | rpl::on_next([this] {
+			if (base::options::value<bool>(HistoryView::kOptionRealtimeBlur)) {
+				scheduleBackdropRefresh();
+			}
+		}, _lifetime);
+	}
+#endif // DESKTOP_APP_DISABLE_PRIVATE_QT_API
+#ifdef Q_OS_WIN
+	Platform::WallpaperBackdropChanges() | rpl::on_next([=] {
+		if (!Platform::MicaBackdropActive(&_widget)) {
+			scheduleBackdropRefresh();
+		}
 	}, _lifetime);
 #endif
 	_widget.setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -131,14 +194,15 @@ LayerBlur::LayerBlur(
 	}, _lifetime);
 	_layer->sizeValue() | rpl::on_next([=] {
 		_widget.setGeometry(_layer->geometry());
+		scheduleBackdropRefresh();
 	}, _lifetime);
 	rpl::merge(
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
 		base::options::lookup<bool>(HistoryView::kOptionRealtimeBlur).changes()
 	) | rpl::on_next([=] {
 		update();
-		if (base::options::value<bool>(HistoryView::kOptionRealtimeBlur)) {
-			_animation.start();
+		if (_backdrop.isNull() || LayerLiveBlurEnabled(&_widget)) {
+			scheduleBackdropRefresh();
 		}
 	}, _lifetime);
 	_layer->hideFinishEvents() | rpl::on_next([=] {
@@ -147,19 +211,79 @@ LayerBlur::LayerBlur(
 	}, _lifetime);
 }
 
+LayerBlur::~LayerBlur() {
+	if (const auto application = QCoreApplication::instance()) {
+		application->removeEventFilter(this);
+	}
+}
+
+bool LayerBlur::eventFilter(QObject *object, QEvent *event) {
+	const auto type = event->type();
+	if ((type != QEvent::UpdateRequest && type != QEvent::Paint)
+		|| _backdropRefresh.isActive()
+		|| !_widget.isVisible()
+		|| HistoryView::IsBlurSnapshotActive()
+		|| !LayerLiveBlurEnabled(&_widget)) {
+		return false;
+	}
+#ifndef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+	const auto window = _widget.window();
+	if (type == QEvent::UpdateRequest && object == window) {
+		// Inspect damage before Qt clips it against the opaque modal backdrop.
+		// Repaints requested by the modal or its blur surface do not dirty it.
+		if (const auto manager = QWidgetPrivate::get(window)->maybeRepaintManager()) {
+			const auto dirty = manager->dirtyWidgetList();
+			const auto body = _layer->parentWidget();
+			const auto area = QRect(body->mapTo(window, QPoint()), body->size());
+			if (manager->dirtyRegion().intersects(area)
+				|| std::any_of(dirty.begin(), dirty.end(), [&](QWidget *widget) {
+					return isBackdropWidget(widget);
+				})) {
+				scheduleBackdropRefresh();
+			}
+		}
+	} else if (type == QEvent::Paint && object->isWidgetType()) {
+		const auto widget = static_cast<QWidget*>(object);
+		// Texture widgets are kept in a separate dirty list by Qt.
+		if (QWidgetPrivate::get(widget)->renderToTexture && isBackdropWidget(widget)) {
+			scheduleBackdropRefresh();
+		}
+	}
+#else // !DESKTOP_APP_DISABLE_PRIVATE_QT_API
+	if (type == QEvent::Paint && object->isWidgetType()
+		&& isBackdropWidget(static_cast<QWidget*>(object))) {
+		scheduleBackdropRefresh();
+	}
+#endif // !DESKTOP_APP_DISABLE_PRIVATE_QT_API
+	return false;
+}
+
+bool LayerBlur::isBackdropWidget(QWidget *widget) const {
+	const auto body = _layer->parentWidget();
+	return (widget == body || body->isAncestorOf(widget))
+		&& widget != _layer
+		&& widget != &_widget
+		&& !_layer->isAncestorOf(widget)
+		&& !_widget.isAncestorOf(widget);
+}
+
 void LayerBlur::update() {
 	const auto now = crl::now();
 	const auto shown = _layer->canSetFocus();
-	const auto enabled = base::options::value<bool>(HistoryView::kOptionBlurEffects);
+	const auto enabled = HistoryView::BlurEffectsEnabled(&_widget);
 	if (const auto window = dynamic_cast<Ui::RpWindow*>(_widget.window())) {
 		const auto radius = window->manualRoundingRadius();
-		if (radius > 0) {
+		const auto rect = radius > 0
+			? window->rect().translated(-_widget.mapTo(window, QPoint()))
+			: QRect();
+		if (_maskRadius != radius || _maskRect != rect) {
+			_maskRadius = radius;
+			_maskRect = rect;
 			auto path = QPainterPath();
-			path.addRoundedRect(QRectF(window->rect().translated(
-				-_widget.mapTo(window, QPoint()))), radius, radius);
+			if (radius > 0) {
+				path.addRoundedRect(QRectF(rect), radius, radius);
+			}
 			_widget.setMask(QRegion(path.toFillPolygon().toPolygon()));
-		} else {
-			_widget.clearMask();
 		}
 	}
 	if (enabled) {
@@ -174,6 +298,9 @@ void LayerBlur::update() {
 		_widget.stackUnder(_layer);
 		_widget.show();
 		_animation.start();
+		if (shown && (_backdrop.isNull() || LayerLiveBlurEnabled(&_widget))) {
+			scheduleBackdropRefresh();
+		}
 	}
 	const auto animating = _transition.animating(now);
 	if (changed || animating || _wasAnimating) {
@@ -183,15 +310,38 @@ void LayerBlur::update() {
 	finish();
 }
 
+void LayerBlur::scheduleBackdropRefresh() {
+	if (!_backdropRefresh.isActive() && _widget.isVisible()
+#ifdef Q_OS_WIN
+		&& !Platform::WallpaperInteractiveMove(&_widget)
+#endif // Q_OS_WIN
+		&& HistoryView::BlurEffectsEnabled(&_widget)) {
+		const auto elapsed = crl::now() - _lastCapture;
+		const auto delay = std::max(kBackdropFrameInterval - elapsed, crl::time(0));
+		_backdropRefresh.start(int(delay));
+	}
+}
+
 void LayerBlur::refreshBackdrop() {
+	_lastCapture = crl::now();
 	const auto parent = _layer->parentWidget();
 	const auto ratio = parent->devicePixelRatioF();
-	auto image = QImage(parent->size() * ratio, QImage::Format_ARGB32_Premultiplied);
-	image.setDevicePixelRatio(ratio);
-	image.fill(Qt::transparent);
+	const auto size = parent->size() * ratio;
+	if (_backdrop.size() != size || _backdrop.devicePixelRatioF() != ratio
+		|| _backdrop.format() != QImage::Format_ARGB32_Premultiplied) {
+		_backdrop = QImage(size, QImage::Format_ARGB32_Premultiplied);
+		_backdrop.setDevicePixelRatio(ratio);
+	}
+#ifdef Q_OS_WIN
+	const auto mica = Platform::MicaBackdropActive(parent);
+#endif // Q_OS_WIN
+	_backdrop.fill(Qt::transparent);
 	{
 		const auto snapshot = HistoryView::BlurSnapshot(parent);
-		Painter p(&image);
+#ifdef Q_OS_WIN
+		const auto wallpaperScope = Platform::WallpaperPaintScope(parent, mica);
+#endif // Q_OS_WIN
+		Painter p(&_backdrop);
 		Ui::RenderWidget(p, parent, QPoint(), parent->rect(), QWidget::DrawWindowBackground);
 		for (const auto child : parent->findChildren<QWidget*>(
 			QString(), Qt::FindDirectChildrenOnly)) {
@@ -205,7 +355,6 @@ void LayerBlur::refreshBackdrop() {
 			p.restore();
 		}
 	}
-	_backdrop = std::move(image);
 	_blur.invalidate();
 }
 
@@ -580,12 +729,16 @@ void MainWindow::ensureLayerCreated() {
 	if (_layer) {
 		return;
 	}
-	const auto backdrop = HistoryView::GrabBlurSnapshot(bodyWidget()).toImage();
+	const auto backdrop = HistoryView::BlurEffectsEnabled(this)
+		? GrabLayerBackdrop(bodyWidget())
+		: QImage();
 	_layer = base::make_unique_q<Ui::LayerStackWidget>(
 		bodyWidget(),
 		crl::guard(this, [=] { return controller().uiShow(); }));
 	const auto layer = _layer.get();
-	_layer->lifetime().make_state<LayerBlur>(layer, backdrop, [=] {
+	const auto active = sessionController();
+	const auto session = active ? &active->session() : nullptr;
+	_layer->lifetime().make_state<LayerBlur>(layer, backdrop, session, [=] {
 		if (_layer.get() == layer && !layer->canSetFocus()) {
 			destroyLayer();
 		}
@@ -603,8 +756,7 @@ void MainWindow::ensureLayerCreated() {
 		base::options::lookup<bool>(HistoryView::kOptionRealtimeBlur).changes()
 	) | rpl::on_next([=] {
 		if (const auto controller = sessionController()) {
-			if (base::options::value<bool>(HistoryView::kOptionBlurEffects)
-				&& base::options::value<bool>(HistoryView::kOptionRealtimeBlur)) {
+			if (LayerLiveBlurEnabled(this)) {
 				controller->disableGifPauseReason(Window::GifPauseReason::Layer);
 			} else {
 				controller->enableGifPauseReason(Window::GifPauseReason::Layer);
@@ -796,6 +948,9 @@ void MainWindow::checkActivation() {
 }
 
 bool MainWindow::contentOverlapped(const QRect &globalRect) {
+	if (HistoryView::IsBlurSnapshotActive()) {
+		return false;
+	}
 	return (_main && _main->contentOverlapped(globalRect))
 		|| (_layer
 			&& !Ui::CapturingUnderLayer()
