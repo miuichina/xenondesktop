@@ -719,6 +719,8 @@ PRIVATE
     core/update_channel.h
     core/update_checker.cpp
     core/update_checker.h
+    core/xenon_settings_backup.cpp
+    core/xenon_settings_backup.h
     core/xenon_updates.cpp
     core/xenon_updates.h
     core/update_keys.cpp

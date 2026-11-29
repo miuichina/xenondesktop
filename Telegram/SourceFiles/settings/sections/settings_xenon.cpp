@@ -8,6 +8,7 @@
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/xenon_updates.h"
+#include "core/xenon_settings_backup.h"
 #include "data/components/sponsored_messages.h"
 #include "data/data_document.h"
 #include "data/data_session.h"
@@ -63,6 +64,45 @@ const auto kMeta = BuildHelper({
 	.title = &tr::lng_settings_xenon,
 	.icon = &st::menuIconStar,
 }, [](SectionBuilder &builder) {
+	using namespace Core::XenonSettingsBackup;
+	const auto controller = builder.controller();
+	builder.addButton({
+		.id = u"xenon/backup_settings"_q,
+		.title = rpl::single(u"Backup settings to saved messages"_q),
+		.onClick = [=] { Backup(controller); },
+		.keywords = { u"backup"_q, u"settings"_q, u"saved"_q },
+	});
+	builder.addButton({
+		.id = u"xenon/restore_settings"_q,
+		.title = rpl::single(u"Restore settings from saved messages"_q),
+		.onClick = [=] { Restore(controller); },
+		.keywords = { u"restore"_q, u"settings"_q, u"saved"_q },
+	});
+	const auto automatic = builder.addButton({
+		.id = u"xenon/automatic_settings_backup"_q,
+		.title = rpl::single(u"Automatically backup settings"_q),
+		.toggled = rpl::single(Automatic()),
+	});
+	if (automatic) {
+		automatic->toggledChanges() | rpl::on_next([](bool enabled) { SetAutomatic(enabled); }, automatic->lifetime());
+	}
+	builder.scope([&] {
+		builder.addButton({
+			.id = u"xenon/backup_interval"_q,
+			.title = rpl::single(u"Backup interval"_q),
+			.label = rpl::single(rpl::empty_value()) | rpl::then(Changes()) | rpl::map([] { return IntervalText(); }),
+			.onClick = [=] { ChooseInterval(controller); },
+		});
+		const auto changesOnly = builder.addButton({
+			.id = u"xenon/backup_only_changes"_q,
+			.title = rpl::single(u"Automatically backup only when settings change"_q),
+			.toggled = rpl::single(OnlyChanges()),
+		});
+		if (changesOnly) {
+			changesOnly->toggledChanges() | rpl::on_next([](bool enabled) { SetOnlyChanges(enabled); }, changesOnly->lifetime());
+		}
+	}, automatic ? automatic->toggledValue() : rpl::producer<bool>(nullptr));
+	builder.addDivider();
 	builder.addSectionButton({
 		.title = tr::lng_xenon_text_animations(),
 		.targetSection = TextAnimationsId(),

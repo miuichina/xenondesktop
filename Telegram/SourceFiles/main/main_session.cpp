@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_session.h"
+#include "core/xenon_settings_backup.h"
 #include "ui/custom_badge.h"
 
 #include "apiwrap.h"
@@ -191,6 +192,7 @@ Session::Session(
 , _fastButtonsBots(std::make_unique<Support::FastButtonsBots>(this))
 , _saveSettingsTimer([=] { saveSettings(); }) {
 	Expects(_settings != nullptr);
+	Core::XenonSettingsBackup::Start(this);
 	_customBadges = std::make_unique<Ui::CustomBadges>(this);
 
 	_api->requestTermsUpdate();
