@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "core/core_cloud_password.h"
+
 #include "mtproto/sender.h"
 
 namespace Core {
