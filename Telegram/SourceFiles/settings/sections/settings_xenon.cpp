@@ -325,9 +325,24 @@ const auto kMeta = BuildHelper({
 			option->set(checked);
 		}, realtime->lifetime());
 	}
-#ifdef Q_OS_LINUX
+#if !defined Q_OS_WIN && !defined Q_OS_MAC
 	builder.addDividerText(tr::lng_settings_xenon_realtime_blur_linux_about());
-#endif // Q_OS_LINUX
+	auto &chatWallpaperBlur = base::options::lookup<bool>(HistoryView::kOptionChatWallpaperBlur);
+	const auto wallpaperBlur = builder.addButton({
+		.id = u"xenon/chat_wallpaper_blur"_q,
+		.title = tr::lng_settings_xenon_chat_wallpaper_blur(),
+		.toggled = rpl::single(chatWallpaperBlur.value()),
+		.keywords = { u"wallpaper"_q, u"blur"_q, u"background"_q },
+	});
+	if (wallpaperBlur) {
+		wallpaperBlur->toggledChanges() | rpl::on_next([
+			option = &chatWallpaperBlur
+		](bool checked) {
+			option->set(checked);
+		}, wallpaperBlur->lifetime());
+	}
+	builder.addDividerText(tr::lng_settings_xenon_chat_wallpaper_blur_about());
+#endif
 	builder.scope([&] {
 		builder.addSubsectionTitle({
 			.id = u"xenon/blur_intensity"_q,

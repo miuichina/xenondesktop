@@ -13,7 +13,9 @@ class Painter;
 namespace HistoryView {
 
 inline constexpr auto kOptionRealtimeBlur = "xenon-realtime-blur";
+inline constexpr auto kOptionChatWallpaperBlur = "xenon-chat-wallpaper-blur";
 
+[[nodiscard]] bool IncludeChatWallpaperInBlur();
 [[nodiscard]] bool IsBlurSnapshotActive();
 [[nodiscard]] bool BlurEffectsEnabled(QWidget *widget);
 

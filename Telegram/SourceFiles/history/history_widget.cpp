@@ -435,7 +435,8 @@ HistoryWidget::HistoryWidget(
 		Platform::WallpaperBackdropChanges(),
 #endif
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
-		base::options::lookup<int>(HistoryView::kOptionBlurIntensity).changes()
+		base::options::lookup<int>(HistoryView::kOptionBlurIntensity).changes(),
+		base::options::lookup<bool>(HistoryView::kOptionChatWallpaperBlur).changes()
 	) | rpl::on_next([=] {
 		invalidateBlurBackdrop(false);
 		// The field also updates its styling when blur effects are disabled.
@@ -12283,12 +12284,16 @@ QImage HistoryWidget::renderBlurBackdrop(QRect area, bool fullResolution) {
 			this, true, p.worldTransform());
 #endif
 		const auto clip = area.adjusted(0, -padding, 0, padding);
-		Window::SectionWidget::PaintBackground(
-			p,
-			controller()->currentChatTheme(),
-			size(),
-			clip,
-			true);
+		if (HistoryView::IncludeChatWallpaperInBlur()) {
+			Window::SectionWidget::PaintBackground(
+				p,
+				controller()->currentChatTheme(),
+				size(),
+				clip,
+				true);
+		} else {
+			p.fillRect(clip, st::windowBg);
+		}
 		const auto origin = QPoint(_scroll->x(), _scroll->y() - _scroll->scrollTop());
 		p.translate(origin);
 		p.setClipRect(clip.translated(-origin));

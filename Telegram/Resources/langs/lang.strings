@@ -900,6 +900,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_xenon_blur_effects" = "Blur effects";
 "lng_settings_xenon_realtime_blur" = "Real-time blur";
 "lng_settings_xenon_realtime_blur_linux_about" = "Real-time blur can reduce scrolling performance on Linux.";
+"lng_settings_xenon_chat_wallpaper_blur" = "Chat wallpaper in blurred panels";
+"lng_settings_xenon_chat_wallpaper_blur_about" = "Include the chat wallpaper behind blurred headers and bottom panels. When disabled, panels use the theme background and blur messages only. Your chat wallpaper stays unchanged.";
 "lng_settings_xenon_blur_intensity" = "Blur intensity";
 "lng_settings_xenon_wallpaper_backdrop" = "Desktop wallpaper background";
 "lng_settings_xenon_wallpaper_backdrop_about" = "Use your desktop wallpaper behind the interface. Windows behind Telegram are not shown.";

@@ -87,6 +87,18 @@ void PaintCachedBlurTransition(
 }
 #endif // Q_OS_WIN
 
+base::options::toggle OptionChatWallpaperBlur({
+	.id = kOptionChatWallpaperBlur,
+	.name = "Chat wallpaper in blurred panels",
+	.scope = [] {
+#if !defined Q_OS_WIN && !defined Q_OS_MAC
+		return true;
+#else
+		return false;
+#endif
+	},
+});
+
 base::options::toggle OptionRealtimeBlur({
 	.id = kOptionRealtimeBlur,
 	.name = "Real-time blur",
@@ -444,6 +456,10 @@ BlurSnapshot::~BlurSnapshot() {
 
 bool IsBlurSnapshotActive() {
 	return BlurSnapshotDepth != 0;
+}
+
+bool IncludeChatWallpaperInBlur() {
+	return !OptionChatWallpaperBlur.relevant() || OptionChatWallpaperBlur.value();
 }
 
 bool BlurEffectsEnabled([[maybe_unused]] QWidget *widget) {

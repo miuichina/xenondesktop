@@ -603,7 +603,8 @@ ChatWidget::ChatWidget(
 		Platform::WallpaperBackdropChanges(),
 #endif
 		base::options::lookup<bool>(kOptionBlurEffects).changes(),
-		base::options::lookup<int>(kOptionBlurIntensity).changes()
+		base::options::lookup<int>(kOptionBlurIntensity).changes(),
+		base::options::lookup<bool>(kOptionChatWallpaperBlur).changes()
 	) | rpl::on_next([=] {
 		_blurBackdrop = QImage();
 		invalidateBlurBackdrop();
@@ -5042,12 +5043,16 @@ QImage ChatWidget::renderBlurBackdrop(QRect area) {
 			this, true, p.worldTransform());
 #endif
 		const auto clip = area.adjusted(0, -padding, 0, padding);
-		Window::SectionWidget::PaintBackground(
-			p,
-			_theme.get(),
-			size(),
-			clip,
-			true);
+		if (HistoryView::IncludeChatWallpaperInBlur()) {
+			Window::SectionWidget::PaintBackground(
+				p,
+				_theme.get(),
+				size(),
+				clip,
+				true);
+		} else {
+			p.fillRect(clip, st::windowBg);
+		}
 		const auto origin = QPoint(_scroll->x(), _scroll->y() - _scroll->scrollTop());
 		p.translate(origin);
 		p.setClipRect(clip.translated(-origin));
