@@ -11,6 +11,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_who_reacted.h"
 #include "boxes/peer_list_box.h"
+#include "base/event_filter.h"
+#include "crl/crl_on_main.h"
 #include "data/data_chat.h"
 #include "data/data_channel.h"
 #include "data/data_session.h"
@@ -121,6 +123,32 @@ ContentWidget::ContentWidget(
 			_scrollTopRestore = std::nullopt;
 		}
 	}, lifetime());
+#ifdef Q_OS_LINUX
+	const auto repaintPending = lifetime().make_state<bool>(false);
+	base::install_event_filter(_scroll->viewport(), [=](not_null<QEvent*> e) {
+		if (e->type() != QEvent::Wheel || _controller->wrap() != Wrap::Layer) {
+			return base::EventFilterResult::Continue;
+		}
+		const auto wheel = static_cast<QWheelEvent*>(e.get());
+		if ((wheel->pixelDelta().isNull() && wheel->phase() == Qt::NoScrollPhase)
+			|| *repaintPending) {
+			return base::EventFilterResult::Continue;
+		}
+		*repaintPending = true;
+		crl::on_main(this, [=] {
+			*repaintPending = false;
+			// Damage the whole composition after trackpad scrolling moves modal children.
+			const auto top = window();
+			top->update();
+			for (const auto child : top->findChildren<QWidget*>()) {
+				if (!child->isWindow() && child->isVisible()) {
+					child->update();
+				}
+			}
+		});
+		return base::EventFilterResult::Continue;
+	});
+#endif // Q_OS_LINUX
 }
 
 rpl::producer<> ContentWidget::blurBackdropChanges() const {
