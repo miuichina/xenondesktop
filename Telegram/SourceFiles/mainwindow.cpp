@@ -296,18 +296,18 @@ void LayerBlur::update() {
 	}
 	const auto changed = (_transition.shown() != shown);
 	_transition.setShown(shown, now);
+	const auto animating = _transition.animating(now);
+	_widget.setVisible(enabled && (shown || animating));
 	if (changed) {
 		if (shown) {
 			_finished = false;
 		}
 		_widget.stackUnder(_layer);
-		_widget.show();
 		_animation.start();
 		if (shown && (_backdrop.isNull() || LayerLiveBlurEnabled(&_widget))) {
 			scheduleBackdropRefresh();
 		}
 	}
-	const auto animating = _transition.animating(now);
 	if (changed || animating || _wasAnimating) {
 		_widget.update();
 	}
