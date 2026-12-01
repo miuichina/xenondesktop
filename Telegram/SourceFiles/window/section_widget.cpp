@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "ui/ui_utility.h"
 #include "ui/chat/chat_theme.h"
+#include "ui/effects/layer_backdrop.h"
 #include "ui/painter.h"
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
@@ -395,6 +396,12 @@ void SectionWidget::PaintBackground(
 		QSize fill,
 		QRect clip,
 		bool paused) {
+	if (HistoryView::IsChatWallpaperHiddenInSnapshot()
+		|| (Ui::CapturingUnderLayer()
+			&& !HistoryView::IncludeChatWallpaperInBlur())) {
+		p.fillRect(clip, st::windowBg->c);
+		return;
+	}
 #ifdef Q_OS_WIN
 	if (Platform::PaintWallpaperBackground(p, clip, st::windowBg->c)) {
 		return;

@@ -17,16 +17,25 @@ inline constexpr auto kOptionChatWallpaperBlur = "xenon-chat-wallpaper-blur";
 
 [[nodiscard]] bool IncludeChatWallpaperInBlur();
 [[nodiscard]] bool IsBlurSnapshotActive();
+[[nodiscard]] bool IsChatWallpaperHiddenInSnapshot();
 [[nodiscard]] bool BlurEffectsEnabled(QWidget *widget);
+
+enum class BlurSnapshotMode {
+	Animation,
+	Backdrop,
+};
 
 class BlurSnapshot final {
 public:
-	explicit BlurSnapshot(not_null<QWidget*> source);
+	explicit BlurSnapshot(
+		not_null<QWidget*> source,
+		BlurSnapshotMode mode = BlurSnapshotMode::Animation);
 	~BlurSnapshot();
 	BlurSnapshot(const BlurSnapshot&) = delete;
 	BlurSnapshot &operator=(const BlurSnapshot&) = delete;
 
 private:
+	bool _hideChatWallpaper = false;
 	Ui::SpoilerAnimationSnapshot _spoilers;
 	std::vector<QPointer<QWidget>> _surfaces;
 

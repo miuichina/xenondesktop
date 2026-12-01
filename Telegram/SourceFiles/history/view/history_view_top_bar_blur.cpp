@@ -32,6 +32,7 @@ namespace HistoryView {
 namespace {
 
 auto BlurSnapshotDepth = 0;
+auto ChatWallpaperHiddenDepth = 0;
 
 #ifdef Q_OS_WIN
 void PaintCachedBlurTransition(
@@ -431,8 +432,15 @@ void BlurRenderer::releaseResources() {
 
 } // namespace
 
-BlurSnapshot::BlurSnapshot(not_null<QWidget*> source) {
+BlurSnapshot::BlurSnapshot(
+		not_null<QWidget*> source,
+		BlurSnapshotMode mode)
+: _hideChatWallpaper(mode == BlurSnapshotMode::Backdrop
+	&& !IncludeChatWallpaperInBlur()) {
 	++BlurSnapshotDepth;
+	if (_hideChatWallpaper) {
+		++ChatWallpaperHiddenDepth;
+	}
 	for (const auto child : source->findChildren<QWidget*>()) {
 		const auto cover = dynamic_cast<BlurCover*>(child);
 		if (cover && cover->parentWidget()->isVisibleTo(source)) {
@@ -447,6 +455,9 @@ BlurSnapshot::BlurSnapshot(not_null<QWidget*> source) {
 
 BlurSnapshot::~BlurSnapshot() {
 	--BlurSnapshotDepth;
+	if (_hideChatWallpaper) {
+		--ChatWallpaperHiddenDepth;
+	}
 	for (const auto &surface : _surfaces) {
 		if (surface) {
 			surface->setAttribute(Qt::WA_WState_Hidden, false);
@@ -456,6 +467,10 @@ BlurSnapshot::~BlurSnapshot() {
 
 bool IsBlurSnapshotActive() {
 	return BlurSnapshotDepth != 0;
+}
+
+bool IsChatWallpaperHiddenInSnapshot() {
+	return ChatWallpaperHiddenDepth != 0;
 }
 
 bool IncludeChatWallpaperInBlur() {

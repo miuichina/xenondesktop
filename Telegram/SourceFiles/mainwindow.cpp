@@ -81,9 +81,10 @@ bool LayerLiveBlurEnabled(QWidget *widget) {
 }
 
 QImage GrabLayerBackdrop(not_null<QWidget*> widget) {
+	const auto snapshot = HistoryView::BlurSnapshot(
+		widget, HistoryView::BlurSnapshotMode::Backdrop);
 #ifdef Q_OS_WIN
 	if (Platform::MicaBackdropActive(widget)) {
-		const auto snapshot = HistoryView::BlurSnapshot(widget);
 		const auto wallpaperScope = Platform::WallpaperPaintScope(widget, true);
 		auto image = QImage(widget->size() * widget->devicePixelRatioF(),
 			QImage::Format_ARGB32_Premultiplied);
@@ -95,7 +96,7 @@ QImage GrabLayerBackdrop(not_null<QWidget*> widget) {
 		return image;
 	}
 #endif // Q_OS_WIN
-	return HistoryView::GrabBlurSnapshot(widget).toImage();
+	return Ui::GrabWidget(widget).toImage();
 }
 
 class LayerBlur final : public QObject {
@@ -204,6 +205,10 @@ LayerBlur::LayerBlur(
 		if (_backdrop.isNull() || LayerLiveBlurEnabled(&_widget)) {
 			scheduleBackdropRefresh();
 		}
+	}, _lifetime);
+	base::options::lookup<bool>(HistoryView::kOptionChatWallpaperBlur).changes(
+	) | rpl::on_next([=] {
+		scheduleBackdropRefresh();
 	}, _lifetime);
 	_layer->hideFinishEvents() | rpl::on_next([=] {
 		_finished = true;
@@ -337,7 +342,8 @@ void LayerBlur::refreshBackdrop() {
 #endif // Q_OS_WIN
 	_backdrop.fill(Qt::transparent);
 	{
-		const auto snapshot = HistoryView::BlurSnapshot(parent);
+		const auto snapshot = HistoryView::BlurSnapshot(
+			parent, HistoryView::BlurSnapshotMode::Backdrop);
 #ifdef Q_OS_WIN
 		const auto wallpaperScope = Platform::WallpaperPaintScope(parent, mica);
 #endif // Q_OS_WIN

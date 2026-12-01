@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "platform/win/main_window_win.h"
 
+#include "chat_helpers/tabbed_selector.h"
 #include "platform/platform_specific.h"
 #include "platform/platform_notifications_manager.h"
 #include "platform/win/tray_win.h"
@@ -23,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/window_palette.h"
 #include "ui/painter.h"
 #include "ui/layers/layer_widget.h"
+#include "ui/widgets/inner_dropdown.h"
 #include "ui/image/image_prepare.h"
 #include <QtCore/QTimer>
 #include <map>
@@ -1108,7 +1110,10 @@ bool MicaVisibleBehind(QWidget *widget, MainWindow *window) {
 		return false;
 	}
 	for (; widget != window; widget = widget->parentWidget()) {
-		if (dynamic_cast<Ui::LayerStackWidget*>(widget)) {
+		if (dynamic_cast<Ui::LayerStackWidget*>(widget)
+			|| dynamic_cast<Ui::InnerDropdown*>(widget)
+			|| dynamic_cast<ChatHelpers::TabbedSelector*>(widget)) {
+			// Opaque picker lists need a solid fill on every animated repaint.
 			return false;
 		}
 	}
