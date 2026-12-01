@@ -686,6 +686,10 @@ std::unique_ptr<Ui::RpWidgetWrap> CreateTopBarBlur(
 		QWidget *parent,
 		Fn<TopBarBlurFrame()> frame,
 		Fn<void()> failed) {
+#ifdef Q_OS_LINUX
+	// Keep blur in the backing store to avoid compositor holes in Linux panels.
+	return nullptr;
+#endif // Q_OS_LINUX
 #ifdef Q_OS_WIN
 	if (parent && parent->window()->testAttribute(Qt::WA_TranslucentBackground)) {
 		return nullptr;
