@@ -1307,6 +1307,9 @@ void BusinessBotStatus::Bar::showMenu() {
 }
 
 void BusinessBotStatus::Bar::paintEvent(QPaintEvent *e) {
+	if (property("chatBarBlurActive").toBool()) {
+		return;
+	}
 	QPainter p(this);
 	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
 }
