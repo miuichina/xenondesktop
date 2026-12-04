@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "base/unixtime.h"
 #include "base/random.h"
+#include "base/options.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 #include "history/history.h"
@@ -44,8 +45,18 @@ namespace {
 
 constexpr auto kReadRequestTimeout = 3 * crl::time(1000);
 constexpr auto kReportDeliveriesPerRequest = 50;
+constexpr auto kMessageQueuePollInterval = crl::time(200);
+
+base::options::toggle OptionMessageQueue({
+	.id = kOptionMessageQueue,
+	.name = "Enable message queue",
+});
 
 } // namespace
+
+bool MessageQueueEnabled() {
+	return base::options::value<bool>(kOptionMessageQueue);
+}
 
 MTPInputReplyTo ReplyToForMTP(
 		not_null<History*> history,
@@ -148,7 +159,8 @@ MTPInputMedia WebPageForMTP(
 
 Histories::Histories(not_null<Session*> owner)
 : _owner(owner)
-, _readRequestsTimer([=] { sendReadRequests(); }) {
+, _readRequestsTimer([=] { sendReadRequests(); })
+, _messageQueueTimer([=] { sendQueuedMessages(); }) {
 }
 
 Session &Histories::owner() const {
@@ -183,6 +195,9 @@ void Histories::unloadAll() {
 }
 
 void Histories::clearAll() {
+	_messageQueueTimer.cancel();
+	_states.clear();
+	_historyByRequest.clear();
 	_map.clear();
 }
 
@@ -800,6 +815,7 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
 void Histories::checkEmptyState(not_null<History*> history) {
 	const auto empty = [](const State &state) {
 		return state.postponed.empty()
+			&& state.queued.empty()
 			&& !state.postponedRequestEntry
 			&& state.sent.empty()
 			&& (state.willReadTill == 0)
@@ -1077,12 +1093,24 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 int Histories::sendRequest(
 		not_null<History*> history,
 		RequestType type,
-		Fn<mtpRequestId(Fn<void()> finish)> generator) {
+		Fn<mtpRequestId(Fn<void()> finish)> generator,
+		bool queueForSlowmode,
+		std::vector<FullMsgId> localIds) {
 	Expects(type != RequestType::None);
 
 	auto &state = _states[history];
 	const auto id = ++_requestAutoincrement;
 	_historyByRequest.emplace(id, history);
+	if (type == RequestType::Send
+		&& queueForSlowmode
+		&& (MessageQueueEnabled() || !state.queued.empty())
+		&& history->peer->slowmodeApplied()) {
+		state.queued.emplace(id, QueuedRequest{ std::move(generator), std::move(localIds) });
+		if (!_messageQueueTimer.isActive()) {
+			_messageQueueTimer.callOnce(kMessageQueuePollInterval);
+		}
+		return id;
+	}
 	if (type == RequestType::History && postponeHistoryRequest(state)) {
 		state.postponed.emplace(
 			id,
@@ -1117,6 +1145,72 @@ int Histories::sendRequest(
 			end(state.sent));
 	}
 	return id;
+}
+
+void Histories::sendQueuedMessages() {
+	auto pending = false;
+	for (auto &[history, state] : _states) {
+		while (!state.queued.empty()) {
+			const auto i = state.queued.begin();
+			const auto localIds = i->second.localIds;
+			if (!localIds.empty() && ranges::none_of(localIds, [&](FullMsgId id) {
+				return _owner->message(id) != nullptr;
+			})) {
+				_historyByRequest.remove(i->first);
+				state.queued.erase(i);
+				continue;
+			}
+			const auto sending = ranges::any_of(state.sent, [](const auto &entry) {
+				return entry.second.type == RequestType::Send;
+			});
+			if (sending || history->peer->slowmodeSecondsLeft()
+				|| state.queueRetryAt > crl::now()) {
+				break;
+			}
+			const auto id = i->first;
+			auto generator = std::move(i->second.generator);
+			state.queued.erase(i);
+			const auto requestId = generator([=] { checkPostponed(history, id); });
+			state.sent.emplace(id, SentRequest{
+				std::move(generator),
+				requestId,
+				RequestType::Send,
+				localIds,
+			});
+			break;
+		}
+		pending |= !state.queued.empty();
+	}
+	if (pending) {
+		_messageQueueTimer.callOnce(kMessageQueuePollInterval);
+	}
+}
+
+bool Histories::retryQueuedMessage(
+		not_null<History*> history,
+		mtpRequestId id,
+		int delay) {
+	const auto state = lookup(history);
+	const auto channel = history->peer->asChannel();
+	if (!state || !channel || delay <= 0) {
+		return false;
+	}
+	const auto i = ranges::find(state->sent, id, [](const auto &entry) {
+		return entry.second.id;
+	});
+	if (i == state->sent.end()) {
+		return false;
+	}
+	channel->growSlowmodeLastMessage(
+		base::unixtime::now() + delay - channel->slowmodeSeconds());
+	state->queueRetryAt = crl::now() + delay * crl::time(1000);
+	state->queued.emplace(i->first, QueuedRequest{
+		std::move(i->second.generator),
+		i->second.localIds,
+	});
+	state->sent.erase(i);
+	_messageQueueTimer.callOnce(kMessageQueuePollInterval);
+	return true;
 }
 
 void Histories::sendCreateTopicRequest(
@@ -1210,30 +1304,99 @@ int Histories::sendPreparedMessage(
 			return id;
 		}
 	}
-	return v::match(message(history, realReplyTo), [&](const auto &request) {
+	auto prepared = message(history, realReplyTo);
+	auto localIds = std::vector<FullMsgId>();
+	if (randomId) {
+		prepared.randomIds.push_back(randomId);
+	}
+	for (const auto random : prepared.randomIds) {
+		if (const auto id = _owner->messageIdByRandomId(random)) {
+			localIds.push_back(id);
+		}
+	}
+	const auto queueForSlowmode = prepared.queueForSlowmode
+		&& MessageQueueEnabled()
+		&& history->peer->slowmodeApplied();
+	return v::match(prepared.request, [&](const auto &request) {
 		const auto type = RequestType::Send;
 		return sendRequest(history, type, [=](Fn<void()> finish) {
 			const auto session = &_owner->session();
 			const auto api = &session->api();
+			const auto requestId = std::make_shared<mtpRequestId>(0);
 			history->sendRequestId = api->request(
 				base::duplicate(request)
 			).done([=](
 					const MTPUpdates &result,
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
+				if (queueForSlowmode && history->peer->slowmodeApplied()) {
+					history->peer->asChannel()->growSlowmodeLastMessage(base::unixtime::now());
+				}
 				done(result, response);
 				finish();
 			}).fail([=](
 					const MTP::Error &error,
 					const MTP::Response &response) {
+				const auto prefix = u"SLOWMODE_WAIT_"_q;
+				if (queueForSlowmode
+					&& error.type().startsWith(prefix)
+					&& retryQueuedMessage(history, *requestId,
+						error.type().mid(prefix.size()).toInt())) {
+					return;
+				}
 				fail(error, response);
 				finish();
 			}).afterRequest(
 				history->sendRequestId
 			).send();
+			*requestId = history->sendRequestId;
 			return history->sendRequestId;
-		});
+		}, prepared.queueForSlowmode, localIds);
 	});
+}
+
+bool Histories::hasQueuedMessages(not_null<History*> history) const {
+	const auto i = _states.find(history);
+	if (i != end(_states) && !i->second.queued.empty()) {
+		return true;
+	}
+	return ranges::any_of(_delayedByReplyTarget, [&](const auto &entry) {
+		return entry.first.peer == history->peer->id && !entry.second.empty();
+	});
+}
+
+void Histories::cancelQueuedMessages(not_null<History*> history) {
+	auto localIds = base::flat_set<FullMsgId>();
+	if (const auto state = lookup(history)) {
+		const auto queued = base::take(state->queued);
+		for (const auto &[id, entry] : queued) {
+			_historyByRequest.remove(id);
+			for (const auto localId : entry.localIds) {
+				localIds.emplace(localId);
+			}
+		}
+	}
+	for (auto i = _delayedByReplyTarget.begin(); i != _delayedByReplyTarget.end();) {
+		if (i->first.peer != history->peer->id) {
+			++i;
+			continue;
+		}
+		for (const auto &entry : i->second) {
+			if (const auto id = _owner->messageIdByRandomId(entry.randomId)) {
+				localIds.emplace(id);
+			}
+			_owner->unregisterMessageRandomId(entry.randomId);
+		}
+		i = _delayedByReplyTarget.erase(i);
+	}
+	for (const auto id : localIds) {
+		if (const auto item = _owner->message(id)) {
+			if (item->isSending()) {
+				item->destroy();
+			}
+		}
+	}
+	checkEmptyState(history);
 }
 
 void Histories::checkTopicCreated(FullMsgId rootId, MsgId realRoot) {
@@ -1370,6 +1533,7 @@ void Histories::cancelRequest(int id) {
 		return;
 	}
 	state->postponed.remove(id);
+	state->queued.remove(id);
 	finishSentRequest(*history, state, id);
 }
 

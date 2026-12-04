@@ -51,9 +51,24 @@ constexpr auto kSlice = 65536;
 constexpr auto kGifCollectionsPref = std::string_view("gifCollections");
 constexpr auto kKeepLocalGifsPref = std::string_view("keepLocalSavedGifs");
 constexpr auto kLocalSavedGifsPref = std::string_view("localSavedGifs");
+constexpr auto kGifSourcesPref = std::string_view("gifSources");
 constexpr auto kDefaultGifCollectionPref = std::string_view("defaultGifCollection");
 
 using SetFlag = StickersSetFlag;
+
+void WriteGifSources(
+		not_null<Main::Session*> session,
+		const base::flat_map<DocumentId, FullMsgId> &sources) {
+	auto bytes = QByteArray();
+	auto stream = QDataStream(&bytes, QIODevice::WriteOnly);
+	stream.setVersion(QDataStream::Qt_5_1);
+	stream << quint32(sources.size());
+	for (const auto &[id, source] : sources) {
+		stream << quint64(id) << quint64(SerializePeerId(source.peer))
+			<< qint64(source.msg.bare);
+	}
+	session->local().writePref<QByteArray>(kGifSourcesPref, std::move(bytes));
+}
 
 struct StickerWithDate {
 	not_null<DocumentData*> document;
@@ -630,15 +645,12 @@ const SavedGifs &Stickers::displayedSavedGifs() {
 bool Stickers::saveGifLocally(
 		not_null<DocumentData*> document,
 		FullMsgId source) {
-	if (!keepLocalSavedGifs()
-		|| !document->isGifv()
+	if (!document->isGifv()
 		|| !document->hasRemoteLocation()
 		|| document->forbidsFileSave()) {
 		return false;
 	}
-	if (!_localSavedGifsLoaded) {
-		mergeLocalSavedGifs();
-	}
+	readLocalSavedGifs();
 	auto sourceChanged = false;
 	if (source.peer && IsServerMsgId(source.msg)) {
 		const auto i = _localGifSources.find(document->id);
@@ -647,6 +659,13 @@ bool Stickers::saveGifLocally(
 			sourceChanged = true;
 		}
 	}
+	if (sourceChanged) {
+		WriteGifSources(&session(), _localGifSources);
+	}
+	if (!keepLocalSavedGifs()) {
+		return false;
+	}
+	mergeLocalSavedGifs();
 	const auto index = _localSavedGifs.indexOf(document);
 	if (index != 0) {
 		if (index > 0) {
@@ -667,7 +686,6 @@ bool Stickers::removeSavedGif(not_null<DocumentData*> document) {
 	readLocalSavedGifs();
 	const auto removedLocal = _localSavedGifs.removeAll(document) > 0;
 	if (removedLocal) {
-		_localGifSources.remove(document->id);
 		writeLocalSavedGifs();
 	}
 	const auto removedCloud = _savedGifs.removeAll(document) > 0;
@@ -681,9 +699,6 @@ bool Stickers::removeSavedGif(not_null<DocumentData*> document) {
 }
 
 FullMsgId Stickers::localGifSource(DocumentId id) {
-	if (!keepLocalSavedGifs()) {
-		return {};
-	}
 	readLocalSavedGifs();
 	const auto i = _localGifSources.find(id);
 	return (i == end(_localGifSources)
@@ -697,6 +712,28 @@ void Stickers::readLocalSavedGifs() {
 		return;
 	}
 	_localSavedGifsLoaded = true;
+	const auto sourceBytes = session().local().readPref<QByteArray>(
+		kGifSourcesPref, QByteArray());
+	if (!sourceBytes.isEmpty()) {
+		auto stream = QDataStream(sourceBytes);
+		stream.setVersion(QDataStream::Qt_5_1);
+		auto count = quint32();
+		stream >> count;
+		auto sources = base::flat_map<DocumentId, FullMsgId>();
+		for (auto i = quint32(); i < count && stream.status() == QDataStream::Ok; ++i) {
+			auto id = quint64();
+			auto peer = quint64();
+			auto message = qint64();
+			stream >> id >> peer >> message;
+			if (id && peer && IsServerMsgId(MsgId(message))) {
+				sources.emplace(DocumentId(id), FullMsgId(
+					DeserializePeerId(peer), MsgId(message)));
+			}
+		}
+		if (stream.status() == QDataStream::Ok) {
+			_localGifSources = std::move(sources);
+		}
+	}
 	const auto bytes = session().local().readPref<QByteArray>(
 		kLocalSavedGifsPref,
 		QByteArray());
@@ -732,7 +769,12 @@ void Stickers::readLocalSavedGifs() {
 		}
 	}
 	_localSavedGifs = std::move(list);
-	_localGifSources = std::move(sources);
+	for (const auto &[id, source] : sources) {
+		_localGifSources.emplace(id, source);
+	}
+	if (!sources.empty()) {
+		WriteGifSources(&session(), _localGifSources);
+	}
 }
 
 void Stickers::writeLocalSavedGifs() {

@@ -59,7 +59,7 @@ bool ChangeItemSelection(
 	return changeExisting(selected.find(item));
 }
 
-int MinItemHeight(Type type, int width) {
+int MinItemHeight(Type type, int width, int gridSize) {
 	const auto &songSt = st::overviewFileLayout;
 
 	switch (type) {
@@ -68,10 +68,13 @@ int MinItemHeight(Type type, int width) {
 	case Type::Video:
 	case Type::PhotoVideo:
 	case Type::RoundFile: {
-		auto itemsLeft = st::infoMediaSkip;
-		auto itemsInRow = (width - itemsLeft)
-			/ (st::infoMediaMinGridSize + st::infoMediaSkip);
-		return (st::infoMediaMinGridSize + st::infoMediaSkip) / itemsInRow;
+		const auto size = (gridSize > 0 && type != Type::GIF)
+			? gridSize
+			: st::infoMediaMinGridSize;
+		const auto stride = size + st::infoMediaSkip;
+		const auto itemsInRow = std::max(1,
+			(width - 2 * st::infoMediaLeft + st::infoMediaSkip) / stride);
+		return std::max(1, stride / itemsInRow);
 	} break;
 
 	case Type::RoundVoiceFile:

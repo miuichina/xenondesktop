@@ -97,6 +97,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace {
 
+[[nodiscard]] MessageFlags MessageFlagsFromMTP(
+		not_null<History*> history,
+		MsgId id,
+		const MTPDmessage &data,
+		MessageFlags localFlags) {
+	auto result = FlagsFromMTP(id, data.vflags().v, localFlags);
+	const auto peer = history->peer;
+	const auto from = data.vfrom_id();
+	const auto forwarded = data.vfwd_from();
+	if ((peer->isChat() || peer->isMegagroup())
+		&& from
+		&& peerFromMTP(*from) == history->session().userPeerId()
+		&& !data.is_post()
+		&& !data.vguestchat_via_from()
+		&& (!forwarded || !forwarded->c_messageFwdHeader().is_imported())) {
+		result |= MessageFlag::Outgoing;
+	}
+	return result;
+}
+
 constexpr auto kNotificationTextLimit = 255;
 constexpr auto kPinnedMessageTextLimit = 16;
 constexpr auto kMinLoginCode = 5;
@@ -583,7 +603,7 @@ HistoryItem::HistoryItem(
 	MessageFlags localFlags)
 : HistoryItem(history, {
 	.id = id,
-	.flags = FlagsFromMTP(id, data.vflags().v, localFlags),
+	.flags = MessageFlagsFromMTP(history, id, data, localFlags),
 	.from = data.vfrom_id() ? peerFromMTP(*data.vfrom_id()) : PeerId(0),
 	.date = data.vdate().v,
 	.scheduleRepeatPeriod = data.vschedule_repeat_period().value_or_empty(),
@@ -2860,6 +2880,12 @@ void HistoryItem::applySentMessage(const MTPDmessage &data) {
 	if (_isServiceMessage) {
 		return;
 	}
+	if (!out() && (MessageFlagsFromMTP(
+			history(), id, data, MessageFlags()) & MessageFlag::Outgoing)) {
+		_flags |= MessageFlag::Outgoing;
+		_history->owner().requestItemViewRefresh(this);
+	}
+
 	if (data.vedit_date()) {
 		AyuMessages::SaveMessageRevision(
 			this,
@@ -2978,17 +3004,34 @@ void HistoryItem::applySentMessage(
 		return;
 	}
 	const auto existingRichPage = Get<HistoryMessageRichPageSource>();
-	updateSentContent({
+	const auto content = TextWithEntities{
 		text,
 		Api::EntitiesFromMTP(
 			&_history->session(),
 			data.ventities().value_or_empty())
-		},
-		data.vmedia(),
-		existingRichPage ? existingRichPage->page : nullptr,
-		(existingRichPage && existingRichPage->page)
-			? existingRichPage->fullPage
-			: nullptr);
+	};
+	if (!data.vmedia() && _media) {
+		// An omitted media field in a short acknowledgement keeps the attachment.
+		if (!existingRichPage) {
+			setText(content);
+		}
+		if (const auto photo = _media->photo()) {
+			photo->uploadingData = nullptr;
+			_history->owner().notifyPhotoLayoutChanged(photo);
+			_history->owner().requestPhotoViewRepaint(photo);
+		} else if (const auto document = _media->document()) {
+			document->uploadingData = nullptr;
+			_history->owner().notifyDocumentLayoutChanged(document);
+		}
+		_history->owner().requestItemResize(this);
+	} else {
+		updateSentContent(content,
+			data.vmedia(),
+			existingRichPage ? existingRichPage->page : nullptr,
+			(existingRichPage && existingRichPage->page)
+				? existingRichPage->fullPage
+				: nullptr);
+	}
 	contributeToSlowmode(data.vdate().v);
 	if (!wasAlready) {
 		addToSharedMediaIndex();

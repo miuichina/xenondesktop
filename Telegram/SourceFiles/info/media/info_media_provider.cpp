@@ -219,7 +219,10 @@ void Provider::checkPreload(
 	const auto visibleWidth = viewport.width();
 	const auto visibleHeight = viewport.height();
 	const auto preloadedHeight = kPreloadedScreensCountFull * visibleHeight;
-	const auto minItemHeight = MinItemHeight(_type, visibleWidth);
+	const auto minItemHeight = MinItemHeight(
+		_type,
+		visibleWidth,
+		topLayout->width());
 	const auto preloadedCount = preloadedHeight / minItemHeight;
 	const auto preloadIdsLimitMin = (preloadedCount / 2) + 1;
 	const auto preloadIdsLimit = preloadIdsLimitMin

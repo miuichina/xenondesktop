@@ -195,6 +195,6 @@ public:
 	virtual ~ListProvider() = default;
 };
 
-[[nodiscard]] int MinItemHeight(Type type, int width);
+[[nodiscard]] int MinItemHeight(Type type, int width, int gridSize = 0);
 
 } // namespace Info::Media

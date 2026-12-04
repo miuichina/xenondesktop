@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/win/main_window_win.h"
 
 #include "chat_helpers/tabbed_selector.h"
+#include "chat_helpers/field_autocomplete.h"
 #include "platform/platform_specific.h"
 #include "platform/platform_notifications_manager.h"
 #include "platform/win/tray_win.h"
@@ -705,9 +706,21 @@ void MainWindow::shadowsDeactivate() {
 }
 
 void MainWindow::destroyedFromSystem() {
-	if (!Core::App().closeNonLastAsync(&controller())) {
-		Core::Quit();
-	}
+	const auto destroyed = _hWnd;
+	crl::on_main(this, [=] {
+		if (Core::Quitting()) {
+			return;
+		}
+		const auto current = reinterpret_cast<HWND>(internalWinId());
+		if (current && current != destroyed && IsWindow(current)) {
+			initHook();
+			updateTaskbarAndIconCounters();
+			return;
+		}
+		if (!Core::App().closeNonLastAsync(&controller())) {
+			Core::Quit();
+		}
+	});
 }
 
 bool MainWindow::setDwmThumbnail(QSize size) {
@@ -1112,6 +1125,7 @@ bool MicaVisibleBehind(QWidget *widget, MainWindow *window) {
 	for (; widget != window; widget = widget->parentWidget()) {
 		if (dynamic_cast<Ui::LayerStackWidget*>(widget)
 			|| dynamic_cast<Ui::InnerDropdown*>(widget)
+			|| dynamic_cast<ChatHelpers::FieldAutocomplete*>(widget)
 			|| dynamic_cast<ChatHelpers::TabbedSelector*>(widget)) {
 			// Opaque picker lists need a solid fill on every animated repaint.
 			return false;

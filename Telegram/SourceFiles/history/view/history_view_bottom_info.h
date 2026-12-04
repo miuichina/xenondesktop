@@ -67,6 +67,7 @@ public:
 		std::optional<int> replies;
 		std::optional<int> forwardsCount;
 		Flags flags;
+		bool queued = false;
 	};
 	BottomInfo(not_null<::Data::Reactions*> reactionsOwner, Data &&data);
 	~BottomInfo();

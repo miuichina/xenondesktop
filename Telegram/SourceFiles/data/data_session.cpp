@@ -3903,13 +3903,18 @@ void Session::photoConvert(
 		}
 
 		original->id = id;
-		original->uploadingData = nullptr;
 
 		if (i->second.get() != original) {
 			photoApplyFields(i->second.get(), data);
 		}
 	}
+	const auto wasUploading = original->uploading();
+	original->uploadingData = nullptr;
 	photoApplyFields(original, data);
+	if (wasUploading) {
+		notifyPhotoLayoutChanged(original);
+		requestPhotoViewRepaint(original);
+	}
 }
 
 PhotoData *Session::photoFromWeb(

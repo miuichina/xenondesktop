@@ -1685,7 +1685,14 @@ void Updates::applyUpdates(
 			LOG(("API Error: Bad msgId got from server: %1").arg(d.vid().v));
 		} else if (randomId) {
 			const auto &owner = session().data();
-			const auto sent = owner.messageSentData(randomId);
+			auto sent = owner.messageSentData(randomId);
+			if (!sent.peerId) {
+				const auto localId = owner.messageIdByRandomId(randomId);
+				sent.peerId = localId.peer;
+				if (const auto local = owner.message(localId)) {
+					sent.text = local->originalText().text;
+				}
+			}
 			const auto lookupMessage = [&] {
 				return sent.peerId
 					? owner.message(sent.peerId, d.vid().v)

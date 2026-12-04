@@ -377,7 +377,7 @@ void FieldAutocomplete::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	p.fillRect(rect(), _st.bg);
+	p.QPainter::fillRect(rect(), _st.bg->c);
 }
 
 void FieldAutocomplete::showFiltered(
@@ -957,7 +957,7 @@ void FieldAutocomplete::hideAnimated() {
 
 	if (_cache.isNull()) {
 		_scroll->show();
-		_cache = Ui::GrabWidget(this);
+		_cache = Ui::GrabOpaque(this, {}, _st.bg->c);
 	}
 	_scroll->hide();
 	_hiding = true;
@@ -983,7 +983,7 @@ void FieldAutocomplete::showAnimated() {
 	if (_cache.isNull()) {
 		_stickersSeed = base::RandomValue<uint64>();
 		_scroll->show();
-		_cache = Ui::GrabWidget(this);
+		_cache = Ui::GrabOpaque(this, {}, _st.bg->c);
 	}
 	_scroll->hide();
 	_hiding = false;

@@ -1455,7 +1455,10 @@ void ListWidget::showAtPosition(
 			checkUnreadBarCreation();
 			return showAtPositionNow(position, params, done);
 		});
-	} else if (!showAtPositionNow(position, params, done)) {
+	} else if ((position.fullId.peer
+			&& IsServerMsgId(position.fullId.msg)
+			&& !viewForItem(position.fullId))
+		|| !showAtPositionNow(position, params, done)) {
 		const auto targetAbove = isBelowPosition(position);
 		const auto targetBelow = isAbovePosition(position);
 		showAroundPosition(position, [=] {
@@ -3639,10 +3642,8 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 				_visibleTop - top,
 				_visibleBottom - top)) {
 			const auto till = view->lastDisplayedAlbumItemOrSelf();
-			const auto tillView = (till != item) ? viewForItem(till) : nullptr;
-			const auto tillUnread = isUnread
-				|| (tillView && _delegate->listElementShownUnread(tillView));
-			if (tillUnread
+			if (till->isRegular()
+				&& !till->isRestoredDeleted()
 				&& (!readTill || readTill->id < till->id)) {
 				readTill = till;
 			}

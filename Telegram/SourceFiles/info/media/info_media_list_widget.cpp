@@ -935,10 +935,17 @@ void ListWidget::refreshRows() {
 		_globalMediaSliceRefreshStarts.fire({});
 	}
 	saveScrollState();
+	auto gridPositions = ListSection::GridPositions();
+	for (const auto &section : _sections) {
+		section.saveGridPositions(gridPositions);
+	}
 
 	_reorderState = {};
 	_sections.clear();
 	_sections = _provider->fillSections(this);
+	if (!_sections.empty() && _provider->anchorWhileAtTop()) {
+		_sections.front().restoreGridPositions(gridPositions);
+	}
 
 	if (_controller->isDownloads() && !_sections.empty()) {
 		for (const auto &item : _sections.back().items()) {

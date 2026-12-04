@@ -2152,7 +2152,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 					for (auto &value : randoms) {
 						value = base::RandomValue<MTPlong>();
 					}
-					return MTPmessages_ForwardMessages(
+					return { MTPmessages_ForwardMessages(
 						MTP_flags(flags),
 						fromPeer->input(),
 						MTP_vector<MTPint>(mtpMsgIds),
@@ -2172,7 +2172,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 						MTP_long(options.effectId),
 						MTP_int(videoTimestamp.value_or(0)),
 						MTP_long(starsPaid),
-						Api::SuggestToMTP(options.suggest));
+						Api::SuggestToMTP(options.suggest)), !options.scheduled };
 				};
 				const auto requestKey = ++state->nextRequestKey;
 				state->requests.insert(requestKey);

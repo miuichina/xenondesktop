@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "lottie/lottie_icon.h"
 #include "data/data_channel.h"
+#include "data/data_histories.h"
 #include "data/data_session.h"
 #include "data/data_message_reactions.h"
 #include "window/window_session_controller.h"
@@ -217,6 +218,9 @@ TextState BottomInfo::textState(
 	if (!MessageShot::Rendering()
 		&& (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending))) {
 		withTicksWidth += st::historySendStateSpace;
+		if (_data.queued) {
+			withTicksWidth += st::historyQueueStateSpace;
+		}
 	}
 	if (!_views.isEmpty()) {
 		const auto viewsWidth = _views.maxWidth();
@@ -340,6 +344,22 @@ void BottomInfo::paint(
 			QPoint(right, firstLineBottom) + st::historySendStatePosition,
 			outer(right + st::historySendStatePosition.x(), icon));
 		right -= st::historySendStateSpace;
+		if (_data.queued) {
+			right -= st::historyQueueStateSpace;
+			const auto bar = QRect(st::historyQueueBarPosition, st::historyQueueBarSize);
+			const auto barsHeight = bar.height() + 2 * st::historyQueueBarSkip;
+			const auto top = position.y() + st::msgDateFont->ascent
+				- qRound((st::msgDateFont->metrics().capHeight() + barsHeight) / 2.);
+			const auto left = (rtl() && !leftToRight)
+				? outerWidth - right - bar.x() - bar.width()
+				: right + bar.x();
+			for (auto line = 0; line != 3; ++line) {
+				p.fillRect(
+					QRect(left, top
+						+ line * st::historyQueueBarSkip, bar.width(), bar.height()),
+					p.pen().brush());
+			}
+		}
 	}
 
 	const auto authorEditedWidth = _authorEditedDate.maxWidth();
@@ -646,6 +666,9 @@ QSize BottomInfo::countOptimalSize() {
 	if (!MessageShot::Rendering()
 		&& (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending))) {
 		width += st::historySendStateSpace;
+		if (_data.queued) {
+			width += st::historyQueueStateSpace;
+		}
 	}
 	width += _authorEditedDate.maxWidth();
 	if (!_views.isEmpty()) {
@@ -769,6 +792,10 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	if (item->isSending() || item->hasFailed()) {
 		result.flags |= Flag::Sending;
 	}
+	result.queued = item->isSending()
+		&& ::Data::MessageQueueEnabled()
+		&& item->history()->peer->slowmodeApplied()
+		&& !item->isScheduled();
 	if (item->isEphemeral()
 		&& !message->hasBubble()
 		&& (!message->media()

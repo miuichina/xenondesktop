@@ -45,6 +45,9 @@ public:
 
 	using Items = std::vector<not_null<BaseLayout*>>;
 	const Items &items() const;
+	using GridPositions = base::flat_map<const HistoryItem*, QPoint>;
+	void saveGridPositions(GridPositions &positions) const;
+	void restoreGridPositions(const GridPositions &positions);
 
 	void paint(
 		Painter &p,
@@ -89,6 +92,8 @@ private:
 	int _itemWidth = 0;
 	int _itemHeight = 0;
 	int _itemsInRow = 1;
+	int _gridStartIndex = 0;
+	int _gridStartColumns = 1;
 	mutable int _rowsCount = 0;
 	int _top = 0;
 	int _height = 0;

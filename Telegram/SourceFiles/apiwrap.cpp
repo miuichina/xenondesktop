@@ -3016,6 +3016,15 @@ void ApiWrap::refreshFileReference(
 						1,
 						MTP_inputMessageID(MTP_int(item->id)))));
 			}
+		} else if (IsServerMsgId(data.msg)) {
+			const auto channel = _session->data().peer(data.peer)->asChannel();
+			const auto ids = MTP_vector<MTPInputMessage>(
+				1, MTP_inputMessageID(MTP_int(data.msg)));
+			if (channel) {
+				request(MTPchannels_GetMessages(channel->inputChannel(), ids));
+			} else {
+				request(MTPmessages_GetMessages(ids));
+			}
 		} else {
 			fail();
 		}
@@ -4221,7 +4230,7 @@ FullMsgId ApiWrap::forwardMessages(
 			} else {
 				flags &= ~SendFlag::f_top_msg_id;
 			}
-			return MTPmessages_ForwardMessages(
+			return { MTPmessages_ForwardMessages(
 				MTP_flags(flags),
 				forwardFrom->input(),
 				MTP_vector<MTPint>(ids),
@@ -4245,7 +4254,10 @@ FullMsgId ApiWrap::forwardMessages(
 				MTP_long(action.options.effectId),
 				MTPint(),
 				MTP_long(starsPaid),
-				Api::SuggestToMTP(action.options.suggest));
+				Api::SuggestToMTP(action.options.suggest)), !scheduled,
+				randomIds | ranges::views::transform([](const MTPlong &id) {
+					return uint64(id.v);
+				}) | ranges::to_vector };
 		};
 		histories.sendPreparedMessage(
 			history,

@@ -11,6 +11,7 @@
 #include "core/xenon_settings_backup.h"
 #include "data/components/sponsored_messages.h"
 #include "data/data_document.h"
+#include "data/data_histories.h"
 #include "data/data_session.h"
 #include "data/stickers/data_stickers.h"
 #include "dialogs/dialogs_entry.h"
@@ -281,6 +282,19 @@ const auto kMeta = BuildHelper({
 		}, fps->lifetime());
 	}
 	builder.addDividerText(tr::lng_settings_xenon_show_fps_about());
+
+	auto &messageQueue = base::options::lookup<bool>(Data::kOptionMessageQueue);
+	const auto queue = builder.addButton({
+		.id = u"xenon/message_queue"_q,
+		.title = rpl::single(u"Enable message queue"_q),
+		.toggled = rpl::single(messageQueue.value()),
+		.keywords = { u"message"_q, u"queue"_q, u"slow mode"_q },
+	});
+	if (queue) {
+		queue->toggledChanges() | rpl::on_next([option = &messageQueue](bool enabled) {
+			option->set(enabled);
+		}, queue->lifetime());
+	}
 
 	auto &messageTimeSeconds = base::options::lookup<bool>(
 		HistoryView::kOptionMessageTimeSeconds);

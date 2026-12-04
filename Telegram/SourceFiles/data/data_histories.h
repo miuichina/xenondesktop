@@ -23,6 +23,9 @@ struct Response;
 
 namespace Data {
 
+inline constexpr auto kOptionMessageQueue = "xenon-message-queue";
+[[nodiscard]] bool MessageQueueEnabled();
+
 class Session;
 class Folder;
 struct WebPageDraft;
@@ -112,15 +115,24 @@ public:
 	int sendRequest(
 		not_null<History*> history,
 		RequestType type,
-		Fn<mtpRequestId(Fn<void()> finish)> generator);
+		Fn<mtpRequestId(Fn<void()> finish)> generator,
+		bool queueForSlowmode = false,
+		std::vector<FullMsgId> localIds = {});
 	void cancelRequest(int id);
+	[[nodiscard]] bool hasQueuedMessages(not_null<History*> history) const;
+	void cancelQueuedMessages(not_null<History*> history);
 
-	using PreparedMessage = std::variant<
+	using PreparedRequest = std::variant<
 		MTPmessages_SendMessage,
 		MTPmessages_SendMedia,
 		MTPmessages_SendInlineBotResult,
 		MTPmessages_SendMultiMedia,
 		MTPmessages_ForwardMessages>;
+	struct PreparedMessage {
+		PreparedRequest request;
+		bool queueForSlowmode = false;
+		std::vector<uint64> randomIds;
+	};
 	int sendPreparedMessage(
 		not_null<History*> history,
 		FullReplyTo replyTo,
@@ -131,12 +143,22 @@ public:
 
 	struct ReplyToPlaceholder {
 	};
-	template <typename RequestType, typename ...Args>
-	static auto PrepareMessage(const Args &...args)
+	template <typename RequestType, typename Flags, typename ...Args>
+	static auto PrepareMessage(const Flags &flags, const Args &...args)
 	-> Fn<Histories::PreparedMessage(not_null<History*>, FullReplyTo)> {
 		return [=](not_null<History*> history, FullReplyTo replyTo)
-		-> RequestType {
-			return { ReplaceReplyIds(history, args, replyTo)... };
+		-> PreparedMessage {
+			auto result = PreparedMessage{
+				RequestType{ flags, ReplaceReplyIds(history, args, replyTo)... },
+				!(flags.v & RequestType::Flag::f_schedule_date),
+			};
+			if constexpr (std::is_same_v<RequestType, MTPmessages_SendMultiMedia>) {
+				const auto &media = std::get<2>(std::tie(args...));
+				for (const auto &entry : media.v) {
+					result.randomIds.push_back(entry.data().vrandom_id().v);
+				}
+			}
+			return result;
 		};
 	}
 
@@ -158,8 +180,15 @@ private:
 		Fn<mtpRequestId(Fn<void()> finish)> generator;
 		mtpRequestId id = 0;
 		RequestType type = RequestType::None;
+		std::vector<FullMsgId> localIds;
+	};
+	struct QueuedRequest {
+		Fn<mtpRequestId(Fn<void()> finish)> generator;
+		std::vector<FullMsgId> localIds;
 	};
 	struct State {
+		base::flat_map<int, QueuedRequest> queued;
+		crl::time queueRetryAt = 0;
 		base::flat_map<int, PostponedHistoryRequest> postponed;
 		base::flat_map<int, SentRequest> sent;
 		MsgId willReadTill = 0;
@@ -207,6 +236,8 @@ private:
 		MsgId tillId,
 		bool force);
 	void sendReadRequests();
+	void sendQueuedMessages();
+	bool retryQueuedMessage(not_null<History*> history, mtpRequestId id, int delay);
 	void sendReadRequest(not_null<History*> history, State &state);
 	[[nodiscard]] State *lookup(not_null<History*> history);
 	void checkEmptyState(not_null<History*> history);
@@ -236,6 +267,7 @@ private:
 	base::flat_map<int, not_null<History*>> _historyByRequest;
 	int _requestAutoincrement = 0;
 	base::Timer _readRequestsTimer;
+	base::Timer _messageQueueTimer;
 
 	base::flat_set<not_null<Data::Folder*>> _dialogFolderRequests;
 	base::flat_map<

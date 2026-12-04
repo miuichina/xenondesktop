@@ -728,6 +728,7 @@ FillMenuResult FillSendMenu(
 		&& (details.caption == CaptionState::None)
 		&& (details.photoQuality == PhotoQualityState::None)
 		&& (details.cover == CoverState::None)
+		&& !details.cancelQueue
 		&& !details.price.has_value();
 	if (empty || !action) {
 		return FillMenuResult::Skipped;
@@ -743,6 +744,10 @@ FillMenuResult FillSendMenu(
 	const auto &icons = iconsOverride
 		? *iconsOverride
 		: st::defaultComposeIcons;
+
+	if (details.cancelQueue) {
+		menu->addAction(u"Cancel message queue"_q, details.cancelQueue, &icons.menuGifRemove);
+	}
 
 	if (sending && type != Type::Reminder) {
 		menu->addAction(

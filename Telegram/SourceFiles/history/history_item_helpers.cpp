@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_item_helpers.h"
 
+#include "ayu/deleted_messages.h"
+
 #include "api/api_reactions_notify_settings.h"
 #include "api/api_text_entities.h"
 #include "boxes/premium_preview_box.h"
@@ -16,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/stickers/data_custom_emoji.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/data_channel.h"
+#include "data/data_histories.h"
 #include "data/data_chat.h"
 #include "data/data_changes.h"
 #include "data/data_document.h"
@@ -113,6 +116,9 @@ int ComputeSendingMessagesCount(
 Data::SendError GetErrorForSending(
 		not_null<PeerData*> peer,
 		SendingErrorRequest request) {
+	if (Data::MessageQueueEnabled()) {
+		request.ignoreSlowmodeCountdown = true;
+	}
 	const auto forum = request.topicRootId ? peer->forum() : nullptr;
 	const auto topic = forum
 		? forum->topicFor(request.topicRootId)
@@ -895,7 +901,15 @@ ClickHandlerPtr JumpToMessageClickHandler(
 			params.origin = Window::SectionShow::OriginMessage{
 				returnToId
 			};
-			if (const auto item = peer->owner().message(peer, msgId)) {
+			auto item = peer->owner().message(peer, msgId);
+			if (!item && IsServerMsgId(msgId)) {
+				const auto restored = AyuMessages::RestoreDeletedMessages(
+					peer->owner().history(peer), msgId.bare - 1, msgId.bare + 1);
+				if (!restored.empty()) {
+					item = restored.front();
+				}
+			}
+			if (item) {
 				controller->showMessage(item, params);
 			} else {
 				controller->showPeerHistory(peer, params, msgId);

@@ -239,6 +239,10 @@ membersInnerDropdown: InnerDropdown(defaultInnerDropdown) {
 
 historySendStateSpace: 24px;
 historySendStatePosition: point(-17px, -19px);
+historyQueueStateSpace: 16px;
+historyQueueBarPosition: point(1px, 0px);
+historyQueueBarSize: size(10px, 1px);
+historyQueueBarSkip: 3px;
 historyShortcutStateSpace: 18px;
 
 historyViewsSpace: 8px;

@@ -166,9 +166,10 @@ ListFoundItem ListSection::findItemByPoint(QPoint point) const {
 	auto rect = findItemRect(item);
 	if (point.y() >= rect.top()) {
 		auto shift = std::clamp(
-			point.x() / (_itemWidth + st::infoMediaSkip),
+			(point.x() - _itemsLeft) / (_itemWidth + st::infoMediaSkip)
+				- item->position() % _itemsInRow,
 			0,
-			_itemsInRow);
+			_itemsInRow - 1);
 		while (shift-- && itemIt != _items.end()) {
 			++itemIt;
 		}
@@ -240,6 +241,29 @@ auto ListSection::findItemAfterBottom(
 
 const ListSection::Items &ListSection::items() const {
 	return _items;
+}
+
+void ListSection::saveGridPositions(GridPositions &positions) const {
+	if (_itemsInRow <= 1) {
+		return;
+	}
+	for (const auto item : _items) {
+		positions.emplace(item->getItem(), QPoint(
+			item->position() % _itemsInRow,
+			_itemsInRow));
+	}
+}
+
+void ListSection::restoreGridPositions(const GridPositions &positions) {
+	for (auto index = 0; index != int(_items.size()); ++index) {
+		const auto i = positions.find(_items[index]->getItem());
+		if (i != positions.end()) {
+			_gridStartColumns = i->second.y();
+			_gridStartIndex = (i->second.x() - index % _gridStartColumns
+				+ _gridStartColumns) % _gridStartColumns;
+			return;
+		}
+	}
 }
 
 void ListSection::paint(
@@ -464,7 +488,10 @@ int ListSection::recountHeight() {
 	case Type::PhotoVideo:
 	case Type::RoundFile: {
 		const auto itemHeight = _itemHeight + st::infoMediaSkip;
-		auto index = 0;
+		if (_gridStartColumns != _itemsInRow) {
+			_gridStartIndex = 0;
+		}
+		auto index = _gridStartIndex;
 		result += _itemsTop;
 		for (auto &item : _items) {
 			item->setPosition(_itemsInRow * result + index);
@@ -473,11 +500,12 @@ int ListSection::recountHeight() {
 				index = 0;
 			}
 		}
-		if (_items.size() % _itemsInRow) {
-			_rowsCount = int(_items.size()) / _itemsInRow + 1;
+		const auto count = int(_items.size()) + _gridStartIndex;
+		if (count % _itemsInRow) {
+			_rowsCount = count / _itemsInRow + 1;
 			result += itemHeight;
 		} else {
-			_rowsCount = int(_items.size()) / _itemsInRow;
+			_rowsCount = count / _itemsInRow;
 		}
 	} break;
 

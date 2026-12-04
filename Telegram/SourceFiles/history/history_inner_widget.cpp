@@ -1672,8 +1672,8 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 				_visibleAreaTop - top,
 				_visibleAreaBottom - top)) {
 			const auto till = view->lastDisplayedAlbumItemOrSelf();
-			if (!till->out()
-				&& till->unread(_history)
+			if (till->isRegular()
+				&& !till->isRestoredDeleted()
 				&& (!readTill || readTill->id < till->id)) {
 				readTill = till;
 			}

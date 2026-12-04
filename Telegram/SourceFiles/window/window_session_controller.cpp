@@ -3392,11 +3392,15 @@ void SessionController::showMessage(
 }
 
 void SessionController::cancelUploadLayer(not_null<HistoryItem*> item) {
+	if (!item->isSending() && !item->isEditingMedia()) {
+		return;
+	}
 	const auto itemId = item->fullId();
 	session().uploader().pause(itemId);
 	const auto stopUpload = [=](Fn<void()> close) {
 		auto &data = session().data();
-		if (const auto item = data.message(itemId)) {
+		if (const auto item = data.message(itemId);
+			item && (item->isSending() || item->isEditingMedia())) {
 			if (!item->isEditingMedia()) {
 				const auto history = item->history();
 				data.destroyMessageWithCacheCleanup(item);

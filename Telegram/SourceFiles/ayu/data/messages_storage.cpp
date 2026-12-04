@@ -155,6 +155,27 @@ void RestoreMediaBytes(
 	}
 }
 
+void RestorePhotoBytes(
+		not_null<History*> history,
+		not_null<PhotoData*> photo,
+		const AyuMessageBase &message) {
+	photo->uploadingData = nullptr;
+	if (message.thumbsSerialized.empty()) {
+		return;
+	}
+	auto bytes = FromBlob(message.thumbsSerialized);
+	auto image = QImage::fromData(bytes);
+	if (image.isNull()) {
+		return;
+	}
+	auto view = photo->createMediaView();
+	view->set(PhotoSize::Large, PhotoSize::Large,
+		std::move(image), std::move(bytes));
+	history->owner().keepAlive(std::move(view));
+	history->owner().notifyPhotoLayoutChanged(photo);
+	history->owner().requestPhotoViewRepaint(photo);
+}
+
 PhotoData *RestorePhoto(
 		not_null<History*> history,
 		QDataStream &stream,
@@ -265,6 +286,7 @@ not_null<HistoryItem*> MakeSavedMessage(
 		if (version == kMediaVersion) {
 			if (message.documentType == kSavedPhoto) {
 				if (const auto photo = RestorePhoto(history, stream, message)) {
+					RestorePhotoBytes(history, photo, message);
 					return history->makeMessage(std::move(fields), photo, text);
 				}
 			} else if (message.documentType == kSavedDocument) {

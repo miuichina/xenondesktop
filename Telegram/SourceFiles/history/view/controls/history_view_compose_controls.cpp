@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
+#include "data/data_histories.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "history/view/history_view_top_bar_widget.h"
 
@@ -1446,6 +1447,11 @@ ComposeControls::ComposeControls(
 		}, _wrap->lifetime());
 	}
 	init();
+
+	base::options::lookup<bool>(Data::kOptionMessageQueue).changes(
+	) | rpl::on_next([=] {
+		updateSendButtonType();
+	}, _wrap->lifetime());
 
 	session().data().botCommandsChanges(
 	) | rpl::filter([=](not_null<PeerData*> peer) {
@@ -4240,6 +4246,13 @@ void ComposeControls::setupSendMenu(
 		_show,
 		[=] {
 			auto result = sendButtonMenuDetails();
+			const auto history = _history;
+			if (button == _send.get() && history
+				&& session().data().histories().hasQueuedMessages(history)) {
+				result.cancelQueue = crl::guard(_wrap.get(), [=] {
+					session().data().histories().cancelQueuedMessages(history);
+				});
+			}
 			result.replyToForward = (button == _send.get())
 				&& canReplyToForward();
 			return result;
@@ -5103,7 +5116,7 @@ void ComposeControls::updateSendButtonType() {
 	const auto delay = [&] {
 		return (type != Type::Cancel
 			&& type != Type::Save
-			&& type != Type::Stop)
+			&& type != Type::Stop && !Data::MessageQueueEnabled())
 			? _slowmodeSecondsLeft.current()
 			: 0;
 	}();
@@ -5143,7 +5156,7 @@ void ComposeControls::updateSendButtonType() {
 		.starsToSend = ephemeralReply ? 0 : starsToSend,
 		.forbidden = forbidden,
 	});
-	_send->setDisabled(_sendDisabledBySlowmode.current()
+	_send->setDisabled(!Data::MessageQueueEnabled() && _sendDisabledBySlowmode.current()
 		&& (type == Type::Send
 			|| type == Type::Record
 			|| type == Type::Round));

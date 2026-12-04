@@ -2429,6 +2429,9 @@ bool ChatWidget::confirmSendingFiles(
 }
 
 bool ChatWidget::showSlowmodeError() {
+	if (Data::MessageQueueEnabled()) {
+		return false;
+	}
 	const auto text = [&] {
 		if (const auto left = sendingPeer()->slowmodeSecondsLeft()) {
 			return tr::lng_slowmode_enabled(

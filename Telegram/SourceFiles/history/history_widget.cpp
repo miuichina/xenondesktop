@@ -425,6 +425,10 @@ HistoryWidget::HistoryWidget(
 		invalidateBlurBackdrop(false);
 	}, lifetime());
 	_topBar->setBlurBackdrop([=] { return blurBackdrop(); });
+	base::options::lookup<bool>(Data::kOptionMessageQueue).changes(
+	) | rpl::on_next([=] {
+		updateSendButtonType();
+	}, lifetime());
 #ifdef Q_OS_WIN
 	if (const auto title = controller->widget()->titleWidget()) {
 		setupBarBlur(title, st::topBarBg);
@@ -5696,7 +5700,17 @@ void HistoryWidget::setupSendMenu(
 	SetupMenuAndShortcuts(
 		button,
 		controller()->uiShow(),
-		[=] { return sendButtonMenuDetails(); },
+		[=] {
+			auto result = sendButtonMenuDetails();
+			const auto history = _history;
+			if (button == _send.get() && history
+				&& session().data().histories().hasQueuedMessages(history)) {
+				result.cancelQueue = crl::guard(this, [=] {
+					session().data().histories().cancelQueuedMessages(history);
+				});
+			}
+			return result;
+		},
 		[=](Action value, Details details) {
 			if (value.type == ActionType::CaptionUp
 				|| value.type == ActionType::CaptionDown
@@ -7250,7 +7264,7 @@ void HistoryWidget::updateSendButtonType() {
 		return !!Data::RestrictionError(sendingPeer(), restriction);
 	}();
 	// This logic is duplicated in ChatWidget.
-	const auto disabledBySlowmode = _peer
+	const auto disabledBySlowmode = !Data::MessageQueueEnabled() && _peer
 		&& sendingPeer()->slowmodeApplied()
 		&& (sendingPeer()->owner().history(sendingPeer())->latestSendingMessage()
 			!= nullptr);
@@ -7258,7 +7272,7 @@ void HistoryWidget::updateSendButtonType() {
 		return (type != Type::Cancel
 			&& type != Type::Save
 			&& type != Type::Stop
-			&& _peer)
+			&& _peer && !Data::MessageQueueEnabled())
 			? sendingPeer()->slowmodeSecondsLeft()
 			: 0;
 	}();
@@ -9948,6 +9962,9 @@ bool HistoryWidget::replyToNextMessage() {
 }
 
 bool HistoryWidget::showSlowmodeError() {
+	if (Data::MessageQueueEnabled()) {
+		return false;
+	}
 	const auto text = [&] {
 		if (const auto left = sendingPeer()->slowmodeSecondsLeft()) {
 			return tr::lng_slowmode_enabled(
