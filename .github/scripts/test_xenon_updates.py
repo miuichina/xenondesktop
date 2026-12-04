@@ -77,6 +77,39 @@ class ReleaseTests(unittest.TestCase):
             self.assertIsNone(archive.testzip())
         self.assertFalse((output / "signing-key.pem").exists())
 
+    def test_linux_packer_receives_executables_and_build_identity(self):
+        public = self.source / "Telegram/Resources/xenon-update"
+        public.mkdir(parents=True)
+        (public / "manifest.min.json").write_text('{"keys":[{"id":"test"}]}')
+        binaries = self.source / "out/Release"
+        binaries.mkdir(parents=True)
+        for name in ("Telegram", "Updater"):
+            (binaries / name).write_bytes(b"test executable")
+        output = self.root / "package"
+        original = updates.run
+        key_paths = []
+
+        def packer(*args, **kwargs):
+            if not args[0].endswith("Packer"):
+                return original(*args, **kwargs)
+            paths = [args[i + 1] for i, arg in enumerate(args) if arg == "-path"]
+            self.assertTrue(all(not Path(path).is_absolute() for path in paths))
+            self.assertEqual([(kwargs["cwd"] / path).resolve() for path in paths],
+                             [binaries / "Telegram", binaries / "Updater"])
+            self.assertEqual(args[args.index("-counter") + 1], "42")
+            key_paths.append(Path(args[args.index("-local-key") + 1]))
+            self.assertEqual(key_paths[-1].read_text(), "temporary test key")
+            (output / "td-update-linux-x64-7003001").write_bytes(b"signed update")
+            return b""
+
+        with patch.object(updates, "run", side_effect=packer):
+            updates.package(self.source, output, 42, 123, "temporary test key", "linux")
+        data = json.loads((output / "xenon-update-linux-x64.json").read_text())
+        self.assertEqual(data["tag"], "linux-build-123")
+        self.assertEqual(data["build_number"], 42)
+        self.assertEqual(data["package"], "td-update-linux-x64-7003001")
+        self.assertFalse(key_paths[0].exists())
+
     def test_notes_include_every_intermediate_release(self):
         notes = self.root / "notes.md"
         updates.release_notes(self.source, self.metadata, self.first, notes)
@@ -112,10 +145,19 @@ class ReleaseTests(unittest.TestCase):
         public.mkdir(parents=True)
         (public / "manifest.min.json").write_text('{"keys":[{"id":"test"}]}')
         output = self.root / "package"
-        with patch.object(updates.shutil, "copy2", side_effect=OSError("simulated failure")):
+        original = updates.run
+        key_paths = []
+
+        def packer(*args, **kwargs):
+            if not args[0].endswith("Packer"):
+                return original(*args, **kwargs)
+            key_paths.append(Path(args[args.index("-local-key") + 1]))
+            raise OSError("simulated packer failure")
+
+        with patch.object(updates, "run", side_effect=packer):
             with self.assertRaises(OSError):
-                updates.package(self.source, output, 42, 123, "temporary test key")
-        self.assertFalse((output / "signing-key.pem").exists())
+                updates.package(self.source, output, 42, 123, "temporary test key", "linux")
+        self.assertFalse(key_paths[0].exists())
 
     def test_trust_manifest_signature_and_distinct_release_key(self):
         from cryptography.exceptions import InvalidSignature

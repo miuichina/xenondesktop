@@ -98,15 +98,43 @@ class PublicationTests(unittest.TestCase):
                         (output / name).write_bytes(b"test")
                         archive.writestr(name, b"test")
             else:
-                (output / "Xenon-Linux-x64.zip").write_bytes(b"linux")
+                self.linux_assets(output)
         with patch.object(release.subprocess, "run", side_effect=download):
             release.download()
         names = {path.name for path in Path("release").iterdir()}
         self.assertTrue({"Telegram.exe", "Updater.exe", "Xenon-Windows-x64.zip", "Xenon-Linux-x64.zip"} <= names)
+        self.assertIn("td-update-linux-x64-7003001", names)
+        linux = json.loads(Path("release", release.LINUX_UPDATE_METADATA).read_text())
+        self.assertEqual(linux["tag"], "windows-build-10")
+        self.assertEqual(linux["build_number"], 20)
         sums = Path("release/SHA256SUMS.txt").read_text()
         for name in names - {"SHA256SUMS.txt"}:
             self.assertIn(name, sums)
         self.assertNotIn("macOS", sums)
+
+    def linux_assets(self, output, sha=SHA):
+        metadata = {"format": 1, "commit": sha, "commit_time": 1,
+                    "tag": "linux-build-20", "build_number": 20,
+                    "base_version": 7003001, "package": "td-update-linux-x64-7003001"}
+        (output / "Xenon-Linux-x64.zip").write_bytes(b"linux")
+        (output / release.LINUX_UPDATE_METADATA).write_text(json.dumps(metadata))
+        (output / metadata["package"]).write_bytes(b"signed update")
+
+    def test_linux_only_release_publishes_update_metadata(self):
+        self.prepare("[skip win] [skip macos]", [run("linux", 20)])
+        with patch.object(release.subprocess, "run", side_effect=lambda *a, **kw:
+                          self.linux_assets(Path("release"))):
+            release.download()
+        metadata = json.loads(Path("release-metadata.json").read_text())
+        self.assertEqual(metadata["tag"], "linux-build-20")
+        self.assertEqual(metadata["platforms"], ["linux"])
+
+    def test_rejects_linux_update_built_from_another_commit(self):
+        self.prepare("[skip win] [skip macos]", [run("linux", 20)])
+        with patch.object(release.subprocess, "run", side_effect=lambda *a, **kw:
+                          self.linux_assets(Path("release"), "b" * 40)):
+            with self.assertRaisesRegex(ValueError, "Linux metadata"):
+                release.download()
 
     def test_buttons_only_include_present_platforms(self):
         assets = {name: {"browser_download_url": "https://example.com/" + name}

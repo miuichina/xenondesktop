@@ -1,8 +1,8 @@
 # Xenon updates
 
-Windows x64 builds use GitHub Releases for discovery and Telegram's existing
-signed v2 packages, downloader, staging directory and Windows installer for
-installation. The client never requests Telegram's update feeds on this platform.
+Windows x64 and standalone Linux x64 builds find the latest GitHub release
+with update metadata for their platform. Both verify signed Xenon v2 packages
+and use the existing downloader and platform installer.
 
 Xenon Settings contains **Automatically check for updates** (enabled by default),
 **Automatically install updates** (disabled by default) and **Check now**.
@@ -15,7 +15,8 @@ their update button installs the package and restarts Xenon only when clicked;
 download completion never restarts the client or reopens the release dialog.
 **Skip** remembers only that release. Checking manually includes skipped releases.
 
-**Force update**, next to **Check now**, downloads the latest release even if
+**Force update**, next to **Check now**, is available on Windows and writable
+Linux installations. It downloads the latest release even if
 the installed build is identical or newer. It ignores skipped releases and Git
 ancestry, but still verifies the package signature, platform, channel and exact
 release version. The exception to version ordering is recorded only in that
@@ -30,18 +31,20 @@ reported as errors rather than as an up-to-date installation.
 ## Build and release identity
 
 Configuration embeds the current Git commit hash and its committer timestamp.
-The Windows workflow also passes `XENON_BUILD_NUMBER` from `github.run_number`.
+The Windows and Linux workflows pass `XENON_BUILD_NUMBER` from `github.run_number`.
 The signed package version combines the Telegram base version and this build
 number, so rebuilding the same Telegram version can still produce an update.
 Keep that sequence increasing within a Telegram base version when changing the
 workflow. Dates are displayed for context; version ordering and Git ancestry
 prevent accidental downgrades or updates from another branch.
 
-The build artifact and release include `Telegram.exe`, `Updater.exe`, a signed
-`td-update-win-x64-*` package and `xenon-update.json`. The latter records the
-source commit, time, base version, build number and package name. Release notes
-include commits since the preceding release. A delayed older build cannot replace
-a newer release as latest.
+Windows releases include `Telegram.exe`, `Updater.exe`, a signed
+`td-update-win-x64-*` package and `xenon-update.json`. Linux releases include
+`Xenon-Linux-x64.zip` for manual installation, a signed `td-update-linux-x64-*`
+package and `xenon-update-linux-x64.json`. The metadata records the source
+commit, time, base version, build number and package name. Release notes include
+commits since the preceding release. A delayed older build cannot replace a
+newer release as latest.
 
 ## Signing keys
 
@@ -62,5 +65,5 @@ Get-Content -Raw <private-directory>/release-private.pem | gh secret set XENON_U
 
 Replace public trust files only as part of a planned key migration: installed
 clients retain their embedded root. Back up private keys outside the build tree.
-The first build containing this updater must be installed manually because older
-Xenon builds have their updater compiled out.
+Install the first build with GitHub updates manually when migrating from an
+older Xenon build.
