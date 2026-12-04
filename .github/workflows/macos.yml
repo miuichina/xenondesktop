@@ -3,9 +3,6 @@ run-name: macOS Release | ${{ github.event_name }} | ${{ github.ref_name }}
 
 "on":
   workflow_dispatch:
-  push:
-    branches: [dev]
-    paths-ignore: ['**.md', 'docs/**', 'changelog.txt']
 
 permissions:
   actions: write
@@ -18,7 +15,7 @@ concurrency:
 jobs:
   macos:
     name: macOS arm64 Release
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip macos]') }}
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 360
     env:

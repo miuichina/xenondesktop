@@ -30,7 +30,7 @@ def environment(**values):
 def expected_platforms(message):
     if "[skip release]" in message:
         return []
-    return [name for name in PLATFORMS if f"[skip {name}]" not in message]
+    return [name for name in ("win", "linux") if f"[skip {name}]" not in message]
 
 
 def valid_run(run, platform, sha, repo):

@@ -2,7 +2,7 @@ name: Publish multi-platform release
 
 "on":
   workflow_run:
-    workflows: [Windows x64, Linux x64, macOS]
+    workflows: [Windows x64, Linux x64]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -12,10 +12,6 @@ name: Publish multi-platform release
         type: string
       linux_run_id:
         description: Successful Linux build run ID for the same commit
-        required: false
-        type: string
-      macos_run_id:
-        description: Successful macOS build run ID for the same commit
         required: false
         type: string
 

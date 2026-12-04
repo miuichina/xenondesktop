@@ -57,6 +57,12 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(set(plan["runs"]), {"win", "linux"})
         self.assertEqual(plan["tag"], "windows-build-10")
 
+    def test_disabled_macos_is_not_required_without_skip_marker(self):
+        self.prepare("Ship", [run("win", 10), run("linux", 20)])
+        plan = json.loads(Path("release-plan.json").read_text())
+        self.assertEqual(set(plan["runs"]), {"win", "linux"})
+        self.assertEqual(plan["tag"], "windows-build-10")
+
     def test_waits_for_linux_and_rejects_other_commits(self):
         other = run("linux", 20)
         other["head_sha"] = "b" * 40
