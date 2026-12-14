@@ -27,19 +27,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "data/data_document.h"
-#include "data/data_session.h"
-#include "data/data_wall_paper.h"
 #include "data/data_media_types.h"
+#include "data/data_session.h"
 #include "data/data_user.h"
-#include "history/view/history_view_element.h"
+#include "data/data_wall_paper.h"
+#include "history/view/media/history_view_document.h"
+#include "history/view/media/history_view_gif.h"
 #include "history/view/media/history_view_media_grouped.h"
 #include "history/view/media/history_view_photo.h"
-#include "history/view/media/history_view_gif.h"
-#include "history/view/media/history_view_document.h"
 #include "history/view/media/history_view_sticker.h"
 #include "history/view/media/history_view_theme_document.h"
-#include "history/history_item.h"
+#include "history/view/history_view_element.h"
 #include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_app_config.h"
@@ -52,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "webrtc/webrtc_environment.h"
 #include "webview/webview_interface.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_settings.h"
@@ -127,7 +128,7 @@ void PaintInterpolatedIcon(
 		const style::icon &b,
 		float64 b_ratio,
 		QRect rect) {
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 	p.save();
 	p.translate(rect.center());
 	p.setOpacity(b_ratio);
@@ -157,7 +158,7 @@ std::unique_ptr<Ui::TtlCountdown> MakeTtlCountdown(
 }
 
 void PaintTtlLabel(
-		Painter &p,
+		QPainter &p,
 		QPoint position,
 		int outerWidth,
 		not_null<HistoryItem*> item,
@@ -189,7 +190,7 @@ void PaintTtlLabel(
 	Ui::FillRoundRect(p, around, sti->msgDateImgBg, sti->msgDateImgBgCorners);
 	p.setFont(st::normalFont);
 	p.setPen(context.st->msgDateImgFg());
-	p.drawTextLeft(left, top, outerWidth, text, width - 2 * padding.x());
+	Ui::DrawTextLeft(p, left, top, outerWidth, text, width - 2 * padding.x());
 }
 
 void PaintTtlSingleViewBadge(

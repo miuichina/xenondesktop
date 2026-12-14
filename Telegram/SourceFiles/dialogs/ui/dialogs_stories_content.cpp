@@ -10,33 +10,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_stories.h"
 #include "apiwrap.h"
 #include "boxes/story_drafts_box.h"
-
-#include "base/unixtime.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_changes.h"
 #include "data/data_document.h"
-#include "data/data_document_media.h"
-#include "data/data_file_origin.h"
 #include "data/data_photo.h"
-#include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "data/data_stories.h"
 #include "data/data_story_drafts.h"
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_stories_list.h"
 #include "info/stories/info_stories_widget.h"
-#include "info/info_controller.h"
 #include "info/info_memento.h"
+#include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "media/stories/media_stories_post.h"
 #include "media/stories/media_stories_stealth.h"
-#include "lang/lang_keys.h"
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
-#include "ui/painter.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_menu_icons.h"
 
 namespace Dialogs::Stories {
@@ -82,21 +76,25 @@ Content State::next() {
 		Assert(source != nullptr);
 
 		const auto peer = source->peer;
-		result.elements.push_back({
-			.id = uint64(peer->id.value),
-			.name = peer->shortName(),
-			.thumbnail = userpic(peer, userpics),
-			.count = info.count,
-			.unreadCount = info.unreadCount,
-			.hasVideoStream = info.hasVideoStream ? 1U : 0U,
-			.skipSmall = peer->isSelf() ? 1U : 0U,
-			.mine = peer->isSelf() ? 1U : 0U,
-			.mineUnread = (peer->isSelf()
-				&& !source->ids.empty()
-				&& source->ids.back().id > _data->viewedSelfTill())
-				? 1U
-				: 0U,
-		});
+		result.elements.push_back(
+			{
+				.id = uint64(peer->id.value),
+				.name = peer->shortName(),
+				.thumbnail = userpic(peer, userpics),
+				.count = info.count,
+				.unreadCount = info.unreadCount,
+				.hasVideoStream = info.hasVideoStream
+					? 1U
+					: 0U,
+				.skipSmall = peer->isSelf() ? 1U : 0U,
+				.mine = peer->isSelf() ? 1U : 0U,
+				.mineUnread = (peer->isSelf()
+					&& !source->ids.empty()
+					&& source->ids.back().id
+						> _data->viewedSelfTill())
+					? 1U
+					: 0U,
+			});
 	}
 	if (_list == Data::StorySourcesList::NotHidden) {
 		applyUploads(result, userpics);
@@ -105,7 +103,8 @@ Content State::next() {
 			? Fn<Element()>([&] {
 				return Element{
 					.id = uint64(self->id.value),
-					.name = tr::lng_stories_my_name(tr::now),
+					.name = tr::lng_stories_my_name(
+						tr::now),
 					.thumbnail = userpic(self, userpics),
 					.skipSmall = 1U,
 					.mine = 1U,
@@ -133,6 +132,8 @@ void State::applyUploads(Content &result, Userpics &userpics) {
 	for (const auto &upload : uploads) {
 		const auto peer = upload.peer;
 		const auto id = uint64(peer->id.value);
+		const auto failed = !upload.error.isEmpty();
+		const auto uploadId = failed ? 0 : upload.id;
 		const auto i = ranges::find(result.elements, id, &Element::id);
 		const auto progress = uint32(std::clamp(
 			int(std::round(upload.progress * 100)),
@@ -141,23 +142,27 @@ void State::applyUploads(Content &result, Userpics &userpics) {
 		if (i != end(result.elements)) {
 			i->uploading = 1;
 			i->mineUnread = 1;
-			i->uploadFailed = upload.error.isEmpty() ? 0U : 1U;
+			i->uploadFailed = failed ? 1U : 0U;
 			i->uploadProgress = progress;
+			i->uploadId = uploadId;
 			continue;
 		}
-		result.elements.insert(begin(result.elements), {
-			.id = id,
-			.name = (peer->isSelf()
-				? tr::lng_story_my_story(tr::now)
-				: peer->shortName()),
-			.thumbnail = userpic(peer, userpics),
-			.skipSmall = peer->isSelf() ? 1U : 0U,
-			.mine = peer->isSelf() ? 1U : 0U,
-			.mineUnread = 1U,
-			.uploading = 1,
-			.uploadFailed = upload.error.isEmpty() ? 0U : 1U,
-			.uploadProgress = progress,
-		});
+		result.elements.insert(
+			begin(result.elements),
+			{
+				.id = id,
+				.name = (peer->isSelf()
+					? tr::lng_story_my_story(tr::now)
+					: peer->shortName()),
+				.thumbnail = userpic(peer, userpics),
+				.skipSmall = peer->isSelf() ? 1U : 0U,
+				.mine = peer->isSelf() ? 1U : 0U,
+				.mineUnread = 1U,
+				.uploading = 1,
+				.uploadFailed = failed ? 1U : 0U,
+				.uploadProgress = progress,
+				.uploadId = uploadId,
+			});
 		++result.total;
 	}
 }
@@ -299,6 +304,20 @@ void FillSourceMenu(
 	const auto peer = owner->peer(PeerId(request.id));
 	const auto &add = request.callback;
 	const auto api = &controller->session().api().stories();
+	const auto uploads = ranges::views::reverse(api->uploads());
+	const auto uploading = ranges::find_if(
+		uploads,
+		[=](const Api::StoryUpload &upload) {
+			return (upload.peer == peer)
+				&& upload.error.isEmpty();
+		});
+	if (uploading != end(uploads)) {
+		const auto id = uploading->id;
+		add(
+			tr::lng_story_sure_stop_title(tr::now),
+			[=] { ConfirmCancelUpload(controller, id); },
+			&st::menuIconCancel);
+	}
 	for (const auto &upload : api->uploads()) {
 		if (upload.peer != peer || upload.error.isEmpty()) {
 			continue;
@@ -380,6 +399,23 @@ void FillSourceMenu(
 			}, &st::menuIconUnarchive);
 		}
 	}
+}
+
+void ConfirmCancelUpload(
+		not_null<Window::SessionController*> controller,
+		uint64 uploadId) {
+	const auto api = &controller->session().api().stories();
+	const auto &uploads = api->uploads();
+	const auto upload = ranges::find(
+		uploads,
+		uploadId,
+		&Api::StoryUpload::id);
+	if (upload == end(uploads) || !upload->error.isEmpty()) {
+		return;
+	}
+	api->stopPostingWithConfirmation(
+		crl::guard(api, [=] { api->remove(uploadId); }),
+		&controller->window());
 }
 
 bool AddStoryButtonHidden() {

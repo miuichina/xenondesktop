@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_report.h"
 #include "dialogs/dialogs_key.h"
 
+class QPainter;
+
 class ChannelData;
 
 namespace style {
@@ -185,7 +187,7 @@ private:
 
 	void handleEmojiInteractionSeen(const QString &emoticon);
 	bool paintSendAction(
-		Painter &p,
+		QPainter &p,
 		int x,
 		int y,
 		int availableWidth,
@@ -198,18 +200,18 @@ private:
 	int countSelectedButtonsTop(float64 selectedShown);
 	void connectingAnimationCallback();
 
-	void paintTopBar(Painter &p);
+	void paintTopBar(QPainter &p);
 	void paintBarContent(Painter &p);
 	void updateBlurSurface();
 	void createBlurSurface();
 	[[nodiscard]] PeerData *titleNamePeer() const;
 	void paintStatus(
-		Painter &p,
+		QPainter &p,
 		int left,
 		int top,
 		int availableWidth,
 		int outerWidth);
-	bool paintConnectingState(Painter &p, int left, int top, int outerWidth);
+	bool paintConnectingState(QPainter &p, int left, int top, int outerWidth);
 	[[nodiscard]] QRect getMembersShowAreaGeometry() const;
 	[[nodiscard]] bool trackOnlineOf(not_null<PeerData*> user) const;
 	void updateMembersShowArea();

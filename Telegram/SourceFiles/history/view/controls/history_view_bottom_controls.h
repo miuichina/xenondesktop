@@ -35,6 +35,7 @@ class IconButton;
 namespace HistoryView {
 
 class BlurBackground;
+class ChannelBarButton;
 
 enum class BottomControlsMode {
 	History,
@@ -75,6 +76,7 @@ public:
 	void updateControlsVisibility();
 	void setInReportMode(bool value);
 	void updateReportMessagesText(int selectedCount);
+	void setChannelBarVisit(not_null<QWidget*> list);
 
 	[[nodiscard]] bool isButtonActive() const;
 	[[nodiscard]] bool botStartShown() const;
@@ -132,9 +134,9 @@ private:
 	std::unique_ptr<BlurBackground> _blur;
 	std::unique_ptr<Ui::FlatButton> _unblock;
 	std::unique_ptr<Ui::FlatButton> _botStart;
-	std::unique_ptr<Ui::FlatButton> _joinChannel;
+	std::unique_ptr<ChannelBarButton> _joinChannel;
 	std::unique_ptr<Ui::FlatButton> _joinGroup;
-	std::unique_ptr<Ui::FlatButton> _muteUnmute;
+	std::unique_ptr<ChannelBarButton> _muteUnmute;
 	std::unique_ptr<Ui::FlatButton> _reportMessages;
 	QPointer<Ui::IconButton> _giftToChannel;
 	QPointer<Ui::IconButton> _directMessage;

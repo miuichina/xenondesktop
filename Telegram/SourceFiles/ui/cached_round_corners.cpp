@@ -8,15 +8,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 #include "ui/round_rect.h"
 #include <QtGui/QPainterPath>
+
 #include "ui/chat/chat_style.h"
+#include "ui/image/image_prepare.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
-#include "ui/image/image_prepare.h"
+
 #include "styles/style_chat.h"
-#include "styles/style_layers.h"
-#include "styles/style_overview.h"
-#include "styles/style_media_view.h"
 #include "styles/style_chat_helpers.h"
+#include "styles/style_layers.h"
+#include "styles/style_media_view.h"
+#include "styles/style_overview.h"
 
 namespace Ui {
 namespace {
@@ -35,7 +37,7 @@ std::array<std::array<QImage, 4>, kCachedCornerRadiusCount> CachedMasks;
 	rect.fill(Qt::transparent);
 	{
 		auto p = QPainter(&rect);
-		PainterHighQualityEnabler hq(p);
+		auto hq = PainterHighQualityEnabler(p);
 
 		p.setCompositionMode(QPainter::CompositionMode_Source);
 		p.setPen(Qt::NoPen);

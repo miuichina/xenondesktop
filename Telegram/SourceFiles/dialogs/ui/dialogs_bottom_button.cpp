@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/radial_animation.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+
 #include "styles/style_dialogs.h"
 #include "styles/style_dialogs_widget.h"
 #include "styles/style_widgets.h"
@@ -160,7 +161,8 @@ void BottomButton::paintEvent(QPaintEvent *e) {
 	if (_hasTextIcon && _quiet) {
 		p.fillRect(r, over ? st::dialogsRippleBg : st::dialogsBgOver);
 		if (!isDisabled()) {
-			paintRipple(p, 0, 0, &st::universalRippleAnimation.color->c);
+			const auto color = anim::with_alpha(st::groupCallLive2->c, .12);
+			paintRipple(p, 0, 0, &color);
 		}
 	} else if (_hasTextIcon) {
 		auto gradient = QLinearGradient(0, 0, width(), 0);

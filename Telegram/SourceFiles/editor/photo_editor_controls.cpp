@@ -7,26 +7,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "editor/photo_editor_controls.h"
 
-#include "editor/audio_track_timeline.h"
 #include "editor/controllers/controllers.h"
+#include "editor/audio_track_timeline.h"
 #include "editor/editor_keys_legend.h"
 #include "editor/video_item_timeline.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "ui/effects/round_checkbox.h"
 #include "ui/image/image_prepare.h"
-#include "ui/qt_object_factory.h"
+#include "ui/widgets/menu/menu_action.h"
+#include "ui/widgets/menu/menu_multiline_action.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
-#include "ui/widgets/menu/menu_action.h"
-#include "ui/widgets/menu/menu_multiline_action.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+
 #include "styles/style_editor.h"
 #include "styles/style_media_player.h" // mediaPlayerMenuCheck
 
@@ -54,9 +54,6 @@ public:
 
 	void setChecked(bool checked);
 
-	not_null<QAction*> action() const override;
-	bool isEnabled() const override;
-
 private:
 	int contentHeight() const override;
 	void paintEvent(QPaintEvent *e) override;
@@ -64,7 +61,6 @@ private:
 	const style::Menu &_st;
 	Ui::CheckView _check;
 	const base::unique_qptr<Ui::FlatLabel> _text;
-	const not_null<QAction*> _dummyAction;
 
 };
 
@@ -79,8 +75,7 @@ CheckAction::CheckAction(
 , _text(base::make_unique_q<Ui::FlatLabel>(
 	this,
 	rpl::single(text),
-	st::photoEditorMenuCheckLabel))
-, _dummyAction(Ui::CreateChild<QAction>(parent.get())) {
+	st::photoEditorMenuCheckLabel)) {
 	ItemBase::enableMouseSelecting();
 	setPreventClose(true);
 	_text->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -95,14 +90,6 @@ CheckAction::CheckAction(
 
 void CheckAction::setChecked(bool checked) {
 	_check.setChecked(checked, anim::type::normal);
-}
-
-not_null<QAction*> CheckAction::action() const {
-	return _dummyAction;
-}
-
-bool CheckAction::isEnabled() const {
-	return true;
 }
 
 int CheckAction::contentHeight() const {
@@ -128,7 +115,7 @@ public:
 	ShapeAction(
 		not_null<Ui::Menu::Menu*> parent,
 		const style::Menu &st,
-		not_null<QAction*> action,
+		const QString &text,
 		const style::icon *outline,
 		const style::icon *fill,
 		bool filled);
@@ -149,11 +136,11 @@ private:
 ShapeAction::ShapeAction(
 	not_null<Ui::Menu::Menu*> parent,
 	const style::Menu &st,
-	not_null<QAction*> action,
+	const QString &text,
 	const style::icon *outline,
 	const style::icon *fill,
 	bool filled)
-: Ui::Menu::Action(parent, st, action, nullptr, nullptr)
+: Ui::Menu::Action(parent, st, text, nullptr, nullptr, nullptr)
 , _outline(outline)
 , _fill(fill)
 , _filled(filled) {
@@ -175,7 +162,7 @@ void ShapeAction::setFilled(bool filled) {
 }
 
 void ShapeAction::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 
 	const auto selected = isSelected();
 	paintBackground(p, selected);
@@ -229,7 +216,7 @@ public:
 	RoundCheckAction(
 		not_null<Ui::Menu::Menu*> parent,
 		const style::Menu &st,
-		not_null<QAction*> action,
+		const QString &text,
 		bool checked);
 
 	void setChecked(bool checked);
@@ -246,9 +233,9 @@ private:
 RoundCheckAction::RoundCheckAction(
 	not_null<Ui::Menu::Menu*> parent,
 	const style::Menu &st,
-	not_null<QAction*> action,
+	const QString &text,
 	bool checked)
-: Ui::Menu::Action(parent, st, action, nullptr, nullptr)
+: Ui::Menu::Action(parent, st, text, nullptr, nullptr, nullptr)
 , _check(st::photoEditorMenuRoundCheck, [=] { update(); })
 , _checked(checked) {
 	_check.setChecked(checked, anim::type::instant);
@@ -269,7 +256,7 @@ void RoundCheckAction::setChecked(bool checked) {
 }
 
 void RoundCheckAction::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 
 	const auto selected = isSelected();
 	paintBackground(p, selected);
@@ -354,7 +341,7 @@ void EdgeButton::init() {
 
 	paintRequest(
 	) | rpl::on_next([=] {
-		Painter p(this);
+		auto p = QPainter(this);
 
 		if (isOver()) {
 			p.drawImage(_rippleRect.topLeft(), bg);
@@ -524,7 +511,7 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *e) override {
-		auto p = Painter(this);
+		auto p = QPainter(this);
 		paintRipple(p, st().rippleAreaPosition);
 		const auto last = std::max(_icon->framesCount() - 1, 1);
 		const auto progress = _icon->frameIndex() / float64(last);
@@ -587,68 +574,80 @@ public:
 
 class TextToolButton final : public Ui::AbstractButton {
 public:
-	TextToolButton(not_null<QWidget*> parent, bool supportsEmoji)
-	: AbstractButton(parent)
-	, _supportsEmoji(supportsEmoji) {
-		resize(
-			st::photoEditorTextButtonSize.width(),
-			st::photoEditorTextButtonSize.height());
-		updateAccessibleName();
-		events(
-		) | rpl::on_next([=](not_null<QEvent*> event) {
-			if (event->type() == QEvent::Enter
-				|| event->type() == QEvent::Leave) {
-				update();
-			}
-		}, lifetime());
-	}
+	TextToolButton(not_null<QWidget*> parent, bool supportsEmoji);
 
-	void setEditing(bool editing) {
-		const auto emoji = _supportsEmoji && editing;
-		if (_emoji == emoji) {
-			return;
-		}
-		_emoji = emoji;
-		updateAccessibleName();
-		update();
-	}
+	void setEditing(bool editing);
 
-	[[nodiscard]] bool emojiMode() const {
-		return _emoji;
-	}
+	[[nodiscard]] bool emojiMode() const;
 
 private:
-	void updateAccessibleName() {
-		setAccessibleName(_emoji
-			? tr::lng_photo_editor_insert_emoji(tr::now)
-			: tr::lng_photo_editor_text_placeholder(tr::now));
-	}
+	void updateAccessibleName();
 
-	void paintEvent(QPaintEvent *) override {
-		auto p = QPainter(this);
-		auto hq = PainterHighQualityEnabler(p);
-		const auto content = rect().translated(
-			0,
-			st::photoEditorTextButtonGlyphSkip);
-		if (_emoji) {
-			const auto &button = st::photoEditorTextEmojiButton;
-			const auto &icon = isOver() ? button.iconOver : button.icon;
-			icon.paintInCenter(p, content);
-			return;
-		}
-		auto font = st::semiboldFont->f;
-		font.setPixelSize(QWidget::rect().height() / 2);
-		p.setFont(font);
-		p.setPen(isOver()
-			? st::photoEditorButtonIconFgOver
-			: st::photoEditorButtonIconFg);
-		p.drawText(content, style::al_center, u"A"_q);
-	}
+	void paintEvent(QPaintEvent *) override;
 
 	const bool _supportsEmoji;
 	bool _emoji = false;
 
 };
+
+TextToolButton::TextToolButton(not_null<QWidget*> parent, bool supportsEmoji)
+: AbstractButton(parent)
+, _supportsEmoji(supportsEmoji) {
+	resize(
+		st::photoEditorTextButtonSize.width(),
+		st::photoEditorTextButtonSize.height());
+	updateAccessibleName();
+	events(
+	) | rpl::on_next([=](not_null<QEvent*> event) {
+		if (event->type() == QEvent::Enter
+			|| event->type() == QEvent::Leave) {
+			update();
+		}
+	}, lifetime());
+}
+
+void TextToolButton::setEditing(bool editing) {
+	const auto emoji = _supportsEmoji && editing;
+	if (_emoji == emoji) {
+		return;
+	}
+	_emoji = emoji;
+	updateAccessibleName();
+	update();
+}
+
+bool TextToolButton::emojiMode() const {
+	return _emoji;
+}
+
+void TextToolButton::updateAccessibleName() {
+	setAccessibleName(_emoji
+		? tr::lng_photo_editor_insert_emoji(tr::now)
+		: tr::lng_photo_editor_text_placeholder(tr::now));
+}
+
+void TextToolButton::paintEvent(QPaintEvent *) {
+	auto p = QPainter(this);
+	auto hq = PainterHighQualityEnabler(p);
+	const auto content = rect().translated(
+		0,
+		st::photoEditorTextButtonGlyphSkip);
+	if (_emoji) {
+		const auto &button = st::photoEditorTextEmojiButton;
+		const auto &icon = isOver()
+			? button.iconOver
+			: button.icon;
+		icon.paintInCenter(p, content);
+		return;
+	}
+	auto font = st::semiboldFont->f;
+	font.setPixelSize(QWidget::rect().height() / 2);
+	p.setFont(font);
+	p.setPen(isOver()
+		? st::photoEditorButtonIconFgOver
+		: st::photoEditorButtonIconFg);
+	p.drawText(content, style::al_center, u"A"_q);
+}
 
 PhotoEditorControls::PhotoEditorControls(
 	not_null<Ui::RpWidget*> parent,
@@ -770,8 +769,9 @@ PhotoEditorControls::PhotoEditorControls(
 	const auto panel = controllers->stickersPanelController.get();
 	_textButton->setClickedCallback([=] {
 		if (_textButton->emojiMode()) {
-			panel->toggleTextEmojiPanel(_textButton->mapToGlobal(
-				QPoint(_textButton->width() / 2, 0)));
+			panel->toggleTextEmojiPanel(
+				_textButton->mapToGlobal(
+					QPoint(_textButton->width() / 2, 0)));
 		} else {
 			_textRequests.fire({});
 		}
@@ -1145,7 +1145,7 @@ void PhotoEditorControls::showShapesMenu() {
 		auto item = base::make_unique_q<ShapeAction>(
 			menu->menu(),
 			menu->st().menu,
-			new QAction(text, menu),
+			text,
 			outline,
 			fill,
 			_shapesFilled);
@@ -1190,7 +1190,7 @@ void PhotoEditorControls::showShapesMenu() {
 	auto filled = base::make_unique_q<RoundCheckAction>(
 		menu->menu(),
 		menu->st().menu,
-		new QAction(tr::lng_photo_editor_shape_filled(tr::now), menu),
+		tr::lng_photo_editor_shape_filled(tr::now),
 		_shapesFilled);
 	const auto filledRaw = filled.get();
 	filled->setActionTriggered([=] {

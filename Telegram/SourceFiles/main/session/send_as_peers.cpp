@@ -15,8 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
-#include "main/main_session.h"
 #include "apiwrap.h"
+#include "main/main_session.h"
 
 namespace Main {
 namespace {

@@ -24,8 +24,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_calls.h"
 #include "styles/style_chat_helpers.h"
+
+#include <QtGui/QPainter>
 
 namespace Ui {
 namespace {
@@ -37,7 +40,7 @@ public:
 		bool forceRound) override;
 
 	int paintNameIconGetWidth(
-		Painter &p,
+		QPainter &p,
 		Fn<void()> repaint,
 		crl::time now,
 		int nameLeft,
@@ -87,7 +90,7 @@ PaintRoundImageCallback Row::generatePaintUserpicCallback(bool forceRound) {
 	const auto display = peer();
 	const auto id = _accountId;
 	return [=, view = Ui::PeerUserpicView()](
-			Painter &p,
+			QPainter &p,
 			int x,
 			int y,
 			int outerWidth,
@@ -107,7 +110,7 @@ PaintRoundImageCallback Row::generatePaintUserpicCallback(bool forceRound) {
 }
 
 int Row::paintNameIconGetWidth(
-		Painter &p,
+		QPainter &p,
 		Fn<void()> repaint,
 		crl::time now,
 		int nameLeft,

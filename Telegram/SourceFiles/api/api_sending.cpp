@@ -10,8 +10,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/deleted_messages.h"
 
 #include "api/api_text_entities.h"
+#include "apiwrap.h"
 #include "base/random.h"
-#include "base/unixtime.h"
+#include "chat_helpers/message_field.h" // ConvertTextTagsToEntities.
+#include "chat_helpers/stickers_dice_pack.h" // DicePacks::kDiceString.
 #include "data/business/data_shortcut_messages.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
@@ -28,21 +30,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/welcome_messages.h"
 #include "data/stickers/data_stickers.h"
 #include "data/stickers/data_stickers_set.h"
+#include "data/stickers/data_stickers_settings.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_helpers.h" // NewMessageFlags.
-#include "chat_helpers/message_field.h" // ConvertTextTagsToEntities.
-#include "chat_helpers/stickers_dice_pack.h" // DicePacks::kDiceString.
+#include "main/main_app_config.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "storage/file_upload.h"
+#include "storage/localimageloader.h"
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/text_entity.h" // TextWithEntities.
 #include "ui/item_text_options.h" // Ui::ItemTextOptions.
-#include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image.h"
-#include "main/main_session.h"
-#include "main/main_app_config.h"
-#include "storage/localimageloader.h"
-#include "storage/file_upload.h"
-#include "mainwidget.h"
-#include "apiwrap.h"
 
 #include <QtCore/QBuffer>
 
@@ -276,6 +276,9 @@ void SendExistingMedia(
 
 	auto flags = NewMessageFlags(peer);
 	auto sendFlags = MTPmessages_SendMedia::Flags(0);
+	if (action.options.fromStickerSet && Data::DynamicPackOrder()) {
+		sendFlags |= MTPmessages_SendMedia::Flag::f_update_stickersets_order;
+	}
 	if (welcomeTemplate) {
 		flags &= ~MessageFlag::Outgoing;
 		flags |= MessageFlag::FakeHistoryItem;
@@ -340,7 +343,6 @@ void SendExistingMedia(
 		auto &welcome = session->welcomeMessages();
 		welcome.appendSending(item);
 		welcome.sendMedia(item, inputMedia(), origin, inputMedia);
-		api->finishForwarding(action);
 		return;
 	}
 
@@ -835,7 +837,8 @@ void SendExistingDocument(
 
 void SendMusicSelection(
 		MessageToSend &&message,
-		std::vector<MusicSelectionItem> items) {
+		std::vector<MusicSelectionItem> items,
+		Fn<void()> done) {
 	if (items.empty()) {
 		return;
 	}
@@ -871,6 +874,9 @@ void SendMusicSelection(
 		const auto count = int(state->items.size());
 		if (state->offset == count) {
 			api->finishForwarding(state->action);
+			if (done) {
+				done();
+			}
 			return;
 		}
 		const auto optionsRequireSingle = state->action.options.price

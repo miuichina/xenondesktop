@@ -6,7 +6,6 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_top_bar.h"
-
 #include "info/profile/info_profile_top_bar_action_button.h"
 #include "lang/lang_keys.h"
 #include "media/stories/media_stories_post.h"
@@ -25,7 +24,9 @@ void TopBar::setupMyProfileActions(
 		this,
 		st::infoProfileTopBarActionButtonsSpace);
 	auto buttons = std::vector<not_null<TopBarActionButton*>>();
-	const auto add = [&](rpl::producer<QString> text, const style::icon &icon) {
+	const auto add = [&](
+		rpl::producer<QString> text,
+		const style::icon &icon) {
 		const auto button = Ui::CreateChild<TopBarActionButton>(
 			this,
 			QString(),
@@ -50,11 +51,17 @@ void TopBar::setupMyProfileActions(
 			tr::lng_story_add_button(),
 			st::infoProfileTopBarActionStory);
 		story->setClickedCallback([=] {
-			::Media::Stories::PostStory(controller, peer, {
-				.setLoading = crl::guard(story, [=](bool loading) {
-					story->setDisabled(loading);
-				}),
-			});
+			::Media::Stories::PostStory(
+				controller,
+				peer,
+				{
+					.setLoading = crl::guard(
+						story,
+						[=](bool loading) {
+							story->setDisabled(
+								loading);
+						}),
+				});
 		});
 		setupStoryDrop(story, controller);
 	}

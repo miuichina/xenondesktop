@@ -18,6 +18,8 @@
 
 struct ChatRestrictionsInfo;
 
+class Painter;
+
 namespace Main {
 class Session;
 } // namespace Main

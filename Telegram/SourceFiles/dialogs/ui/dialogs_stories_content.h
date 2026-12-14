@@ -47,6 +47,7 @@ struct Element {
 	uint32 uploading : 1 = 0;
 	uint32 uploadFailed : 1 = 0;
 	uint32 uploadProgress : 7 = 0;
+	uint64 uploadId = 0;
 
 	[[nodiscard]] bool canAddFirstStory() const {
 		return mine && !count && !uploading;
@@ -65,9 +66,9 @@ struct Content {
 		if (elements.empty()) {
 			return;
 		}
-		const auto i = std::ranges::find_if(elements, [](const Element &item) {
-			return item.mine;
-		});
+		const auto i = std::ranges::find_if(
+			elements,
+			[](const Element &item) { return item.mine; });
 		if (i != end(elements)) {
 			std::rotate(begin(elements), i, i + 1);
 		} else if (makePlaceholder) {
@@ -92,6 +93,10 @@ struct ShowMenuRequest;
 void FillSourceMenu(
 	not_null<Window::SessionController*> controller,
 	const ShowMenuRequest &request);
+
+void ConfirmCancelUpload(
+	not_null<Window::SessionController*> controller,
+	uint64 uploadId);
 
 [[nodiscard]] bool AddStoryButtonHidden();
 void SetAddStoryButtonHidden(bool hidden);

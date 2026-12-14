@@ -7,10 +7,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_inner_widget.h"
 
-#include "info/info_controller.h"
-#include "info/info_memento.h"
-#include "info/info_wrap_widget.h"
-#include "info/profile/info_profile_widget.h"
+#include "api/api_peer_photo.h"
+#include "apiwrap.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_file_origin.h"
+#include "data/data_forum_topic.h"
+#include "data/data_peer.h"
+#include "data/data_photo.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_user.h"
 #include "info/profile/tabs/adapters/info_profile_tab_chats.h"
 #include "info/profile/tabs/adapters/info_profile_tab_media.h"
 #include "info/profile/tabs/adapters/info_profile_tab_members.h"
@@ -19,39 +25,29 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/tabs/adapters/info_profile_tab_saved.h"
 #include "info/profile/tabs/adapters/info_profile_tab_stories.h"
 #include "info/profile/tabs/info_profile_tabs_host.h"
-#include "info/profile/info_profile_icon.h"
+#include "info/profile/info_profile_actions.h"
+#include "info/profile/info_profile_bot_media_previews.h"
 #include "info/profile/info_profile_members.h"
 #include "info/profile/info_profile_shared_media_classic.h"
 #include "info/profile/info_profile_top_bar.h"
-#include "info/profile/info_profile_actions.h"
 #include "info/profile/info_profile_values.h"
+#include "info/profile/info_profile_widget.h"
 #include "info/saved/info_saved_music_widget.h"
-#include "data/data_changes.h"
-#include "data/data_channel.h"
-#include "data/data_forum_topic.h"
-#include "data/data_peer.h"
-#include "data/data_photo.h"
-#include "data/data_file_origin.h"
-#include "data/data_user.h"
-#include "data/data_saved_sublist.h"
+#include "info/info_controller.h"
+#include "info/info_memento.h"
+#include "info/info_wrap_widget.h"
 #include "info_profile_actions.h"
-#include "main/main_session.h"
-#include "apiwrap.h"
-#include "api/api_peer_photo.h"
 #include "lang/lang_keys.h"
+#include "main/main_session.h"
 #include "ui/text/custom_emoji_helper.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/scroll_area.h"
-#include "ui/widgets/shadow.h"
-#include "ui/wrap/fade_wrap.h"
-#include "ui/wrap/vertical_layout.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/wrap/vertical_layout.h"
 #include "ui/new_badges.h"
-#include "ui/painter.h"
-#include "ui/vertical_list.h"
 #include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
+
 #include "styles/style_info.h"
 
 namespace Info {
@@ -72,6 +68,8 @@ constexpr auto kMembersInlineMax = 5;
 	}) | rpl::take(1);
 }
 
+} // namespace
+
 void AddUnofficialSecurityRiskWarning(
 		not_null<Ui::VerticalLayout*> layout,
 		not_null<UserData*> user) {
@@ -87,7 +85,8 @@ void AddUnofficialSecurityRiskWarning(
 		while (content->count()) {
 			delete content->widgetAt(0);
 		}
-		if (user->unofficialSecurityRisk()) {
+		const auto risk = user->unofficialSecurityRisk();
+		if (risk) {
 			auto helper = Ui::Text::CustomEmojiHelper();
 			auto icon = helper.paletteDependent(Ui::AttentionMarkEmoji());
 			auto label = object_ptr<Ui::FlatLabel>(
@@ -109,14 +108,9 @@ void AddUnofficialSecurityRiskWarning(
 				RectParts()));
 		}
 		content->resizeToWidth(content->width());
+		wrap->toggle(risk, anim::type::instant);
 	}, content->lifetime());
-	using namespace rpl::mappers;
-	wrap->toggleOn(
-		content->heightValue() | rpl::map(_1 > 0),
-		anim::type::instant);
 }
-
-} // namespace
 
 InnerWidget::InnerWidget(
 	QWidget *parent,
@@ -191,6 +185,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 	}
 
 	const auto thirdColumn = (_controller->wrap() == Wrap::Side);
+	const auto bot = (_topic || _sublist) ? nullptr : _peer->asBot();
 	const auto tabs = UseProfileMediaTabs() && !thirdColumn;
 	auto sharedTracker = Ui::MultiSlideTracker();
 	if (!tabs) {
@@ -208,14 +203,13 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		blocks.add(std::move(sharedMediaWidget));
 	}
 
-	const auto addTabsHost = [&] {
+	const auto appendSharedTabs = [&](auto &tabs) {
 		using namespace rpl::mappers;
 		const auto tabsPeer = _sublist ? _sublist->sublistPeer() : _peer;
 		const auto topicRootId = _topic ? _topic->rootId() : MsgId();
 		const auto monoforumPeerId = _sublist
 			? _sublist->sublistPeer()->id
 			: PeerId();
-		auto tabs = std::vector<MediaTabDescriptor>();
 		const auto countValue = [&](Storage::SharedMediaType type) {
 			return SharedMediaCountValue(
 				_peer,
@@ -258,9 +252,9 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		}
 		if (!_topic && !_savedMessages) {
 			tabs.push_back(MakeStoriesTabDescriptor(tabsPeer));
-			if (!_sublist) {
-				tabs.push_back(MakeGiftsTabDescriptor(_peer));
-			}
+		}
+		if (!_topic && !_savedMessages && !_sublist) {
+			tabs.push_back(MakeGiftsTabDescriptor(_peer));
 		}
 		if ((_peer->isChat() || _peer->isMegagroup())
 			&& !_peer->isMonoforum()
@@ -289,6 +283,15 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 				tabs.push_back(MakeSimilarPeersTabDescriptor(_peer));
 			}
 		}
+	};
+	const auto addTabsHost = [&] {
+		auto descriptors = std::vector<MediaTabDescriptor>();
+		if (bot) {
+			descriptors.push_back(MakeBotMediaPreviewsTab(bot));
+		}
+		if (tabs) {
+			appendSharedTabs(descriptors);
+		}
 		auto tabsHost = object_ptr<TabsHost>(
 			result.data(),
 			TabsHost::Descriptor{
@@ -302,7 +305,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 						_onlineCount.fire_copy(count);
 					},
 				},
-				.tabs = std::move(tabs),
+				.tabs = std::move(descriptors),
 			});
 		const auto raw = tabsHost.data();
 		_tabsHost = raw;
@@ -349,7 +352,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		blocks.addSeparator();
 		blocks.add(makeMembersPart(result.data(), std::move(shown)));
 	}
-	if (tabs) {
+	if (tabs || bot) {
 		addTabsHost();
 	}
 	Ui::AddSkip(result.data(), skip);

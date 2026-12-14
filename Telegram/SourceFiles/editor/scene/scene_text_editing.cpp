@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/scene/scene_item_text.h"
 #include "lang/lang_keys.h"
 #include "ui/painter.h"
+
 #include "styles/style_editor.h"
 
 #include <QApplication>
@@ -96,25 +97,7 @@ protected:
 		QGraphicsTextItem::keyPressEvent(event);
 	}
 
-	void focusOutEvent(QFocusEvent *event) override {
-		QGraphicsTextItem::focusOutEvent(event);
-		if (!emojiPanel) {
-			fire(onFinish);
-			return;
-		}
-		crl::on_main(this, [=] {
-			const auto focused = QApplication::focusWidget();
-			const auto inPanel = focused
-				&& emojiPanel
-				&& emojiPanel->isAncestorOf(focused);
-			if (!hasFocus()
-				&& onFinish
-				&& !inPanel) {
-				const auto finish = onFinish;
-				finish();
-			}
-		});
-	}
+	void focusOutEvent(QFocusEvent *event) override;
 
 	void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override {
 		event->accept();
@@ -149,7 +132,7 @@ private:
 				std::move(lines),
 				_fontSize);
 			painter->save();
-			PainterHighQualityEnabler hq(*painter);
+			auto hq = PainterHighQualityEnabler(*painter);
 			painter->setPen(Qt::NoPen);
 			painter->setBrush(bg);
 			painter->drawPath(path);
@@ -182,7 +165,7 @@ private:
 			std::move(lines),
 			_fontSize);
 		painter->save();
-		PainterHighQualityEnabler hq(*painter);
+		auto hq = PainterHighQualityEnabler(*painter);
 		painter->setPen(Qt::NoPen);
 		painter->setBrush(bg);
 		painter->drawPath(path);
@@ -221,6 +204,29 @@ private:
 	QColor _color;
 	float64 _fontSize = 0.;
 };
+
+void TextEditProxy::focusOutEvent(QFocusEvent *event) {
+	QGraphicsTextItem::focusOutEvent(event);
+	if (!emojiPanel) {
+		fire(onFinish);
+		return;
+	}
+	crl::on_main(
+		this,
+		[=] {
+			const auto focused
+				= QApplication::focusWidget();
+			const auto inPanel = focused
+				&& emojiPanel
+				&& emojiPanel->isAncestorOf(focused);
+			if (!hasFocus()
+				&& onFinish
+				&& !inPanel) {
+				const auto finish = onFinish;
+				finish();
+			}
+		});
+}
 
 } // namespace
 
