@@ -4594,9 +4594,13 @@ void ApiWrap::sendSharedContact(
 				firstName,
 				lastName,
 				userId,
+				vcard,
+				caption,
 				routed,
 				std::move(done));
 			finishForwarding(action);
+		} else if (done) {
+			done(false);
 		}
 		return;
 	}
