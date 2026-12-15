@@ -530,7 +530,7 @@ if customRunCommand:
 stage('patches', """
     git clone https://github.com/desktop-app/patches.git
     cd patches
-    git checkout 9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b
+    git checkout 9750a8774dc61e734a665b9679d80efc82ee1294
 mac:
     sed -i '' "s/10.13/$MACOSX_DEPLOYMENT_TARGET/g" macos_meson_*.txt
     git clone https://github.com/desktop-app/qt6_highsierra_patches.git qt6_highsierra
@@ -773,7 +773,7 @@ stage('opus', """
     cd opus
     curl -fL -o opus.tar.gz https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
 win:
-    powershell -Command "if ((Get-FileHash opus.tar.gz -Algorithm SHA256).Hash -ne '6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1') { exit 1 }"
+    python -c "import hashlib, pathlib, sys; sys.exit(hashlib.sha256(pathlib.Path('opus.tar.gz').read_bytes()).hexdigest() != '6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1')"
 mac:
     echo "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1  opus.tar.gz" | shasum -a 256 -c -
 common:
