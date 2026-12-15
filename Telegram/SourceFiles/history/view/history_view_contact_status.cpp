@@ -8,6 +8,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "history/view/history_view_contact_status.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include "api/api_blocked_peers.h"
 #include "apiwrap.h"
 #include "base/timer.h"
@@ -1387,10 +1391,15 @@ void BusinessBotStatus::Bar::showMenu() {
 }
 
 void BusinessBotStatus::Bar::paintEvent(QPaintEvent *e) {
-	if (property("chatBarBlurActive").toBool()) {
+	auto p = QPainter(this);
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(this)
+		&& property("chatBarBlurActive").toBool()) {
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.fillRect(e->rect(), Qt::transparent);
 		return;
 	}
-	QPainter p(this);
+#endif // Q_OS_WIN
 	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
 }
 

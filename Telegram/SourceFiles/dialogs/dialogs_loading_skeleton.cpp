@@ -39,7 +39,11 @@ public:
 
 private:
 	void paintEvent(QPaintEvent *e) override;
-	void paintRows(QPainter &p, QRect clip, float64 progress);
+	void paintRows(
+		QPainter &p,
+		QRect clip,
+		float64 progress,
+		const QBrush &background);
 
 	const style::SideBarButton *const _button;
 	Ui::Animations::Basic _shimmer;
@@ -110,8 +114,10 @@ void LoadingSkeleton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	const auto clip = e->rect();
 	const auto progress = _reveal.value(0.);
+	const auto &color = _button ? _button->textBg : st::dialogsBg;
+	const auto background = Ui::ResolveBackgroundBrush(p, color, &color);
 	if (!_continuousReveal || !progress) {
-		paintRows(p, clip, progress);
+		paintRows(p, clip, progress, background);
 		return;
 	}
 
@@ -124,7 +130,7 @@ void LoadingSkeleton::paintEvent(QPaintEvent *e) {
 	if (!solid.isEmpty()) {
 		p.save();
 		p.setClipRect(solid);
-		paintRows(p, solid, 0.);
+		paintRows(p, solid, 0., background);
 		p.restore();
 	}
 	if (!band.intersects(clip)) {
@@ -141,7 +147,7 @@ void LoadingSkeleton::paintEvent(QPaintEvent *e) {
 	{
 		auto layer = QPainter(&_fadeBand);
 		layer.translate(0, -band.y());
-		paintRows(layer, band.intersected(rect()), 0.);
+		paintRows(layer, band.intersected(rect()), 0., background);
 		layer.resetTransform();
 		auto mask = QLinearGradient(0, 0, 0, bandHeight);
 		mask.setColorAt(0., Qt::transparent);
@@ -149,11 +155,23 @@ void LoadingSkeleton::paintEvent(QPaintEvent *e) {
 		layer.setOpacity(1.);
 		layer.setCompositionMode(QPainter::CompositionMode_DestinationIn);
 		layer.fillRect(QRect(QPoint(), band.size()), mask);
+		if (background.style() == Qt::NoBrush) {
+			// Reveal the real rows with the same mask as the shimmer.
+			p.save();
+			p.translate(band.topLeft());
+			p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+			p.fillRect(QRect(QPoint(), band.size()), mask);
+			p.restore();
+		}
 	}
 	p.drawImage(band.topLeft(), _fadeBand);
 }
 
-void LoadingSkeleton::paintRows(QPainter &p, QRect clip, float64 progress) {
+void LoadingSkeleton::paintRows(
+		QPainter &p,
+		QRect clip,
+		float64 progress,
+		const QBrush &background) {
 	const auto &row = st::defaultDialogRow;
 	const auto phase = (crl::now() % kShimmerDuration)
 		/ float64(kShimmerDuration);
@@ -171,6 +189,15 @@ void LoadingSkeleton::paintRows(QPainter &p, QRect clip, float64 progress) {
 		p.translate(width(), 0);
 		p.scale(-1., 1.);
 	}
+	const auto fill = [&](int y, int height) {
+		if (background.style() == Qt::NoBrush) {
+			p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+			p.fillRect(0, y, width(), height, Qt::black);
+			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		} else {
+			p.fillRect(0, y, width(), height, background);
+		}
+	};
 	const auto available = width() - row.nameLeft - row.padding.right();
 	const auto line = st::dialogsTextFont->height / 2.;
 	const auto step = _button ? _button->minHeight : row.height;
@@ -183,7 +210,7 @@ void LoadingSkeleton::paintRows(QPainter &p, QRect clip, float64 progress) {
 		const auto delay = .58 * y / rowsHeight;
 		p.setOpacity(std::clamp(1. - (progress - delay) / .42, 0., 1.));
 		if (_button) {
-			p.fillRect(0, y, width(), step, _button->textBg);
+			fill(y, step);
 			if (y >= kChatFilterRows * step) {
 				continue;
 			}
@@ -206,7 +233,7 @@ void LoadingSkeleton::paintRows(QPainter &p, QRect clip, float64 progress) {
 			}
 			continue;
 		}
-		p.fillRect(0, y, width(), step, st::dialogsBg);
+		fill(y, step);
 		p.setOpacity(p.opacity() * _strength);
 		const auto photo = QRect(
 			row.padding.left(),
@@ -231,7 +258,7 @@ void LoadingSkeleton::paintRows(QPainter &p, QRect clip, float64 progress) {
 	if (paintBottom > rowsHeight) {
 		p.setOpacity(std::clamp((1. - progress) / .42, 0., 1.));
 		const auto remaining = height() - rowsHeight;
-		p.fillRect(0, rowsHeight, width(), remaining, st::dialogsBg);
+		fill(rowsHeight, remaining);
 	}
 }
 

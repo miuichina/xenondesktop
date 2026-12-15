@@ -137,11 +137,17 @@ void FiltersMenu::setup() {
 
 	_outer.setAttribute(Qt::WA_OpaquePaintEvent);
 #ifdef Q_OS_WIN
-	_outer.setProperty("xenonMicaFolderRail", true);
-	if (Platform::MicaBackdropActive(&_outer)) {
-		_outer.setAttribute(Qt::WA_OpaquePaintEvent, false);
-		_menu.setAttribute(Qt::WA_OpaquePaintEvent, false);
-	}
+	const auto updateBackdrop = [=] {
+		const auto opaque = !Platform::MicaBackdropActive(&_outer);
+		_outer.setAttribute(Qt::WA_OpaquePaintEvent, opaque);
+		_menu.setAttribute(Qt::WA_OpaquePaintEvent, opaque);
+		_outer.update();
+		_menu.update();
+	};
+	updateBackdrop();
+	Platform::WallpaperBackdropChanges() | rpl::on_next(
+		updateBackdrop,
+		_outer.lifetime());
 #endif // Q_OS_WIN
 	_outer.show();
 
@@ -159,7 +165,6 @@ void FiltersMenu::setup() {
 		if (background.style() == Qt::NoBrush) {
 			// Parent propagation has already painted an opaque theme background.
 			// Clear that region in the backing store to expose the DWM material.
-			_outer.setAttribute(Qt::WA_OpaquePaintEvent, false);
 			p.setCompositionMode(QPainter::CompositionMode_Source);
 			p.QPainter::fillRect(clip, Qt::transparent);
 		} else {
@@ -616,9 +621,15 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 		}),
 		paused);
 #ifdef Q_OS_WIN
-	if (Platform::MicaBackdropActive(&_outer)) {
-		prepared->setAttribute(Qt::WA_OpaquePaintEvent, false);
-	}
+	const auto buttonWidget = prepared.data();
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		Platform::WallpaperBackdropChanges()
+	) | rpl::on_next([buttonWidget] {
+		buttonWidget->setAttribute(Qt::WA_OpaquePaintEvent,
+			!Platform::MicaBackdropActive(buttonWidget));
+		buttonWidget->update();
+	}, buttonWidget->lifetime());
 #endif // Q_OS_WIN
 	prepared->setLocked(locked);
 	prepared->setIsListItem(listItem);

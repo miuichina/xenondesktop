@@ -927,7 +927,7 @@ void Suggestions::ObjectListController::setupPlainDivider(
 		label->moveToLeft(x, y, size.width());
 	}, raw->lifetime());
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		Painter(raw).fillRect(clip, st::searchedBarBg);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));
@@ -995,7 +995,7 @@ void Suggestions::ObjectListController::setupExpandDivider(
 	}, raw->lifetime());
 
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		Painter(raw).fillRect(clip, st::searchedBarBg);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));
@@ -1116,7 +1116,7 @@ void RecentsController::setupDivider() {
 		label->moveToLeft(x, y, size.width());
 	}, raw->lifetime());
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		Painter(raw).fillRect(clip, st::searchedBarBg);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));
@@ -3233,11 +3233,18 @@ std::vector<Suggestions::Key> Suggestions::TabKeysFor(
 
 void Suggestions::paintEvent(QPaintEvent *e) {
 	const auto opacity = shownOpacity();
-	auto color = st::windowBg->c;
-	color.setAlphaF(color.alphaF() * opacity);
-
 	auto p = QPainter(this);
-	p.fillRect(e->rect(), color);
+	const auto bg = Ui::ResolveBackgroundBrush(p, st::windowBg, &st::windowBg);
+	p.save();
+	p.setOpacity(opacity);
+	if (bg.style() == Qt::NoBrush) {
+		// Fade out the underlying list as the suggestions slide in.
+		p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+		p.fillRect(e->rect(), Qt::black);
+	} else {
+		p.fillRect(e->rect(), bg);
+	}
+	p.restore();
 	if (!_cache.isNull()) {
 		if (!_dirtyChatRows.isEmpty()) {
 			const auto dirty = std::exchange(

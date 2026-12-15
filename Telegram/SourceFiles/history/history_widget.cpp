@@ -12431,17 +12431,21 @@ void HistoryWidget::setupBarBlur(
 			if (!that) {
 				return QImage();
 			}
+			// The player spans the same column above the history. Reuse the
+			// padded header capture, including messages behind the top bar.
+			if (target->property("mediaPlayerBar").toBool()) {
+				return that->isVisible() ? that->blurBackdrop() : QImage();
+			}
 			auto area = QRect(
 				that->mapFromGlobal(background->mapToGlobal(QPoint())),
 				background->size());
 			if (area.top() < that->_topBar->y()) {
-				// Above the chat there are no message pixels to sample. Continue
-				// the header's backdrop instead of showing an unrelated flat strip.
 				area.moveTop(that->_topBar->mapTo(that, QPoint()).y());
 			}
 			return that->renderBlurBackdrop(area);
 		},
 		[=] { return tint->c; });
+	shownValue() | rpl::on_next([=] { blur->invalidate(); }, background->lifetime());
 	target->geometryValue() | rpl::on_next([=] {
 		background->setGeometry(target->rect());
 		blur->invalidate();

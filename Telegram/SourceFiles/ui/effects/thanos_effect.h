@@ -48,6 +48,7 @@ public:
 
 private:
 	void ensureSurface();
+	void createGpuSurface();
 	void showSurface();
 	void hideSurface();
 	void finishNow();

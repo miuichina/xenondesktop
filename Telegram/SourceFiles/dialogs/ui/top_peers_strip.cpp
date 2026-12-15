@@ -143,7 +143,7 @@ void TopPeersStrip::setupHeader() {
 	}, _header.lifetime());
 
 	_header.paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(&_header).fillRect(clip, st::searchedBarBg);
+		Painter(&_header).fillRect(clip, st::searchedBarBg);
 	}, _header.lifetime());
 }
 

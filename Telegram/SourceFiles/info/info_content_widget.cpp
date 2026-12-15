@@ -128,7 +128,7 @@ rpl::producer<> ContentWidget::blurBackdropChanges() const {
 }
 
 QImage ContentWidget::blurBackdrop(QRect area, not_null<QWidget*> ancestor) {
-	if (!_innerWrap || area.isEmpty()) {
+	if (!_innerWrap || _paintingBackdrop || area.isEmpty()) {
 		return QImage();
 	}
 	const auto padding = st::topBarBlurRadius;
@@ -144,7 +144,12 @@ QImage ContentWidget::blurBackdrop(QRect area, not_null<QWidget*> ancestor) {
 	p.scale(result.width() / float64(area.width()), result.height() / float64(bandHeight));
 	p.translate(-area.x(), padding - area.y());
 	const auto origin = _innerWrap->mapTo(ancestor, QPoint());
-	const auto clip = area.adjusted(0, -padding, 0, padding).translated(-origin);
+	const auto clip = area.adjusted(0, -padding, 0, padding)
+		.translated(-origin)
+		.intersected(_innerWrap->rect());
+	if (clip.isEmpty()) {
+		return result;
+	}
 	p.translate(origin);
 	p.setClipRect(clip);
 	_paintingBackdrop = true;

@@ -16,9 +16,128 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rp_widget.h"
 #include "ui/ui_utility.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#include <QtCore/QRandomGenerator>
+#include <QtGui/QPainter>
+#endif // Q_OS_WIN
+
 #include <QtGui/QWindow>
 
 namespace Ui {
+
+#ifdef Q_OS_WIN
+namespace {
+
+// Adding a QRhiWidget to a visible raster window can recreate its native
+// surface and drop DWM's backdrop. Keep translucent windows on the same
+// backing store for the entire dissolve.
+class RasterDissolve final : public RpWidget {
+public:
+	using RpWidget::RpWidget;
+
+	void add(QImage image, QRect rect) {
+		const auto scale = image.devicePixelRatio();
+		const auto step = std::max(1, int(std::ceil(std::sqrt(
+			double(image.width()) * image.height() / kTileBudget))));
+		auto &item = _items.emplace_back();
+		item.start = crl::now();
+		item.image = std::move(image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+		const auto random = QRandomGenerator::global();
+		for (auto y = 0; y < item.image.height(); y += step) {
+			for (auto x = 0; x < item.image.width(); x += step) {
+				const auto source = QRect(x, y, step, step).intersected(item.image.rect());
+				if (transparent(item.image, source)) {
+					continue;
+				}
+				const auto target = QRectF(
+					rect.x() + x / scale,
+					rect.y() + y / scale,
+					source.width() / scale,
+					source.height() / scale);
+				const auto delay = 0.4 * x / item.image.width()
+					+ 0.2 * random->generateDouble();
+				const auto drift = QPointF(
+					random->generateDouble() - 0.25,
+					-0.25 - 0.75 * random->generateDouble()) * _travel;
+				item.tiles.push_back({ source, target, drift, delay });
+			}
+		}
+		_damage |= rect.adjusted(-_travel, -_travel, _travel, 0);
+	}
+
+	bool advance() {
+		const auto now = crl::now();
+		std::erase_if(_items, [&](const Item &item) {
+			return now - item.start >= kDuration;
+		});
+		update(_damage);
+		if (_items.empty()) {
+			_damage = {};
+			return false;
+		}
+		return true;
+	}
+
+	bool active() const {
+		return !_items.empty();
+	}
+
+	void clear() {
+		_items.clear();
+		_damage = {};
+	}
+
+private:
+	static constexpr auto kDuration = crl::time(900);
+	static constexpr auto kTileBudget = 12000;
+	struct Tile {
+		QRect source;
+		QRectF target;
+		QPointF drift;
+		double delay;
+	};
+	struct Item {
+		QImage image;
+		std::vector<Tile> tiles;
+		crl::time start = 0;
+	};
+
+	static bool transparent(const QImage &image, QRect source) {
+		for (auto y = source.top(); y <= source.bottom(); ++y) {
+			const auto row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+			for (auto x = source.left(); x <= source.right(); ++x) {
+				if (qAlpha(row[x])) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	void paintEvent(QPaintEvent *) override {
+		auto p = QPainter(this);
+		const auto now = crl::now();
+		for (const auto &item : _items) {
+			const auto progress = double(now - item.start) / kDuration;
+			for (const auto &tile : item.tiles) {
+				const auto t = std::max(0., (progress - tile.delay) / 0.4);
+				if (t >= 1.) {
+					continue;
+				}
+				p.setOpacity(1. - t * t);
+				p.drawImage(tile.target.translated(tile.drift * t), item.image, tile.source);
+			}
+		}
+	}
+
+	const int _travel = fontMetrics().height() * 3;
+	std::vector<Item> _items;
+	QRegion _damage;
+};
+
+} // namespace
+#endif // Q_OS_WIN
 
 bool ThanosEffectFailedOnce = false;
 
@@ -69,6 +188,15 @@ ThanosEffect::ThanosEffect(not_null<QWidget*> parent)
 		return;
 	}
 #endif
+#ifdef Q_OS_WIN
+	if (const auto raster = dynamic_cast<RasterDissolve*>(surfaceWidget())) {
+		if (!raster->advance()) {
+			hideSurface();
+			_allDone.fire({});
+		}
+		return;
+	}
+#endif // Q_OS_WIN
 	if (const auto w = surfaceWidget()) {
 		w->update();
 	}
@@ -87,6 +215,32 @@ void ThanosEffect::ensureSurface() {
 		return;
 	}
 
+#ifdef Q_OS_WIN
+	if (::Platform::MicaBackdropActive(_parent)
+		|| _parent->window()->testAttribute(Qt::WA_TranslucentBackground)) {
+		auto raster = std::make_unique<RasterDissolve>(_parent);
+		raster->setAttribute(Qt::WA_TransparentForMouseEvents);
+		raster->hide();
+		_surface = std::move(raster);
+	} else
+#endif // Q_OS_WIN
+	{
+		createGpuSurface();
+	}
+
+	if (const auto handle = _parent->windowHandle()) {
+		base::install_event_filter(handle, [=](not_null<QEvent*> e) {
+			if (e->type() == QEvent::Expose && !handle->isExposed()) {
+				finishNow();
+			}
+			return base::EventFilterResult::Continue;
+		}, _lifetime);
+	}
+#endif
+}
+
+void ThanosEffect::createGpuSurface() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0) && !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API
 	auto renderer = std::make_unique<ThanosEffectRenderer>(
 		_devicePixelRatio.value());
 	_renderer = renderer.get();
@@ -116,15 +270,6 @@ void ThanosEffect::ensureSurface() {
 		w->setAttribute(Qt::WA_AlwaysStackOnTop);
 		w->setGeometry(_parent->rect());
 		w->hide();
-	}
-
-	if (const auto handle = _parent->windowHandle()) {
-		base::install_event_filter(handle, [=](not_null<QEvent*> e) {
-			if (e->type() == QEvent::Expose && !handle->isExposed()) {
-				finishNow();
-			}
-			return base::EventFilterResult::Continue;
-		}, _lifetime);
 	}
 #endif
 }
@@ -159,6 +304,16 @@ void ThanosEffect::hideSurface() {
 
 void ThanosEffect::finishNow() {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0) && !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API
+#ifdef Q_OS_WIN
+	if (const auto raster = dynamic_cast<RasterDissolve*>(surfaceWidget())) {
+		if (raster->active()) {
+			raster->clear();
+			hideSurface();
+			_allDone.fire({});
+		}
+		return;
+	}
+#endif // Q_OS_WIN
 	if (!_renderer || !_renderer->hasActiveItems()) {
 		return;
 	}
@@ -170,6 +325,15 @@ void ThanosEffect::finishNow() {
 void ThanosEffect::addItem(QImage snapshot, QRect rect) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0) && !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API
 	ensureSurface();
+#ifdef Q_OS_WIN
+	if (const auto raster = dynamic_cast<RasterDissolve*>(surfaceWidget())) {
+		raster->add(std::move(snapshot), rect);
+		if (!_shown) {
+			showSurface();
+		}
+		return;
+	}
+#endif // Q_OS_WIN
 	if (!_renderer) {
 		return;
 	}
@@ -187,6 +351,11 @@ void ThanosEffect::addItem(QImage snapshot, QRect rect) {
 
 bool ThanosEffect::animating() const {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0) && !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API
+#ifdef Q_OS_WIN
+	if (const auto raster = dynamic_cast<RasterDissolve*>(surfaceWidget())) {
+		return raster->active();
+	}
+#endif // Q_OS_WIN
 	return _renderer && _renderer->hasActiveItems();
 #else
 	return false;

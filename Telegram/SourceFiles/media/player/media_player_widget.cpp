@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_widget.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_document.h"
@@ -276,15 +280,15 @@ void Widget::hideDropdowns(not_null<Ui::RpWidget*> except) {
 }
 
 void Widget::setupBlurBackground(Fn<void(not_null<Ui::RpWidget*>)> setup) {
+	setProperty("mediaPlayerBar", true);
 	setup(this);
-	setup(rightControls());
 }
 
 void Widget::setupRightControls() {
 	const auto raw = rightControls();
 	raw->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
-		if (raw->property("chatBarBlurActive").toBool()) {
+		if (property("chatBarBlurActive").toBool()) {
 			return;
 		}
 		auto p = QPainter(raw);
@@ -459,10 +463,15 @@ void Widget::updateControlsWrapVisibility() {
 }
 
 void Widget::paintEvent(QPaintEvent *e) {
-	if (property("chatBarBlurActive").toBool()) {
+	auto p = QPainter(this);
+#ifdef Q_OS_WIN
+	if (Platform::MicaBackdropActive(this)
+		&& property("chatBarBlurActive").toBool()) {
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.fillRect(e->rect(), Qt::transparent);
 		return;
 	}
-	auto p = QPainter(this);
+#endif // Q_OS_WIN
 	auto fill = e->rect().intersected(
 		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
 	if (!fill.isEmpty()) {

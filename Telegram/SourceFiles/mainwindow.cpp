@@ -180,6 +180,7 @@ LayerBlur::LayerBlur(
 		}
 	}, _lifetime);
 #endif
+	_layer->setProperty("externalLayerBackdrop", HistoryView::BlurEffectsEnabled(&_widget));
 	_widget.setAttribute(Qt::WA_TransparentForMouseEvents);
 	_widget.setFocusPolicy(Qt::NoFocus);
 	_widget.hide();
@@ -200,6 +201,7 @@ LayerBlur::LayerBlur(
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
 		base::options::lookup<bool>(HistoryView::kOptionRealtimeBlur).changes()
 	) | rpl::on_next([=] {
+		_layer->setProperty("externalLayerBackdrop", HistoryView::BlurEffectsEnabled(&_widget));
 		update();
 		if (_backdrop.isNull() || LayerLiveBlurEnabled(&_widget)) {
 			scheduleBackdropRefresh();
@@ -296,6 +298,11 @@ void LayerBlur::update() {
 	const auto changed = (_transition.shown() != shown);
 	_transition.setShown(shown, now);
 	const auto animating = _transition.animating(now);
+#if !defined Q_OS_WIN && !defined Q_OS_MAC
+	// Only claim the backing store once the entire layer is covered.
+	_widget.setAttribute(Qt::WA_OpaquePaintEvent,
+		enabled && shown && !animating && !_backdrop.isNull());
+#endif
 	_widget.setVisible(enabled && (shown || animating));
 	if (changed) {
 		if (shown) {
@@ -339,7 +346,12 @@ void LayerBlur::refreshBackdrop() {
 #ifdef Q_OS_WIN
 	const auto mica = Platform::MicaBackdropActive(parent);
 #endif // Q_OS_WIN
+#if !defined Q_OS_WIN && !defined Q_OS_MAC
+	// A full-window raster backdrop must cover gaps between child widgets.
+	_backdrop.fill(st::windowBg->c);
+#else
 	_backdrop.fill(Qt::transparent);
+#endif
 	{
 		const auto snapshot = HistoryView::BlurSnapshot(
 			parent, HistoryView::BlurSnapshotMode::Backdrop);

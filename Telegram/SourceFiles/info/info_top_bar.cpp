@@ -49,8 +49,16 @@ TopBar::TopBar(
 TopBar::~TopBar() = default;
 
 void TopBar::setBlurBackdrop(Fn<QImage()> backdrop) {
+	// paintRequest runs before paintEvent, which fills the entire header.
+	const auto background = Ui::CreateChild<Ui::RpWidget>(this);
+	background->setAttribute(Qt::WA_TransparentForMouseEvents);
+	background->lower();
+	sizeValue() | rpl::on_next([=] {
+		background->setGeometry(rect());
+	}, background->lifetime());
+	background->show();
 	_blur = std::make_unique<HistoryView::BlurBackground>(
-		this,
+		background,
 		std::move(backdrop),
 		[=] { return _st.bg->c; });
 	if (_st.radius) {

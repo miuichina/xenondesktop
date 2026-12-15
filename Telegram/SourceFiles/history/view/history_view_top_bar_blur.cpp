@@ -896,9 +896,14 @@ void BlurBackground::paint() {
 	if (rasterOnly && _surface) {
 		_surface.reset();
 	}
+	// An excluded wallpaper must not be replaced by the flat capture
+	// at the first frame. Fade the raster directly over the live window.
+	const auto fadeOverWindow = _strength && !IncludeChatWallpaperInBlur();
+#if defined Q_OS_WIN || defined Q_OS_MAC
 	if (_strength) {
 		_target->setAttribute(Qt::WA_OpaquePaintEvent, shown);
 	}
+#endif
 #ifdef Q_OS_WIN
 	if (shown && _strength && mica) {
 		const auto padding = st::topBarBlurRadius;
@@ -955,7 +960,8 @@ void BlurBackground::paint() {
 		const auto fade = _strength ? _strength() : 1.f;
 		const auto strength = _radiusStrength ? _radiusStrength() : 1.f;
 		const auto tintOpacity = _tintOpacity;
-		if (_raster.isNull() || _rasterTint != tint
+		if (_raster.isNull() || _raster.size() != _target->size() * ratio
+			|| _rasterTint != tint
 			|| _rasterOpacity != opacity || _rasterStrength != strength
 			|| _raster.devicePixelRatioF() != ratio) {
 			_rasterStrength = strength;
@@ -988,7 +994,7 @@ void BlurBackground::paint() {
 			}
 		}
 		Painter p(_target);
-		if (_strength && fade < 1.f) {
+		if (_strength && !fadeOverWindow && fade < 1.f) {
 			PaintBlurBackdrop(
 				p,
 				_target->rect(),

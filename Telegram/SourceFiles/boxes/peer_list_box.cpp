@@ -1718,7 +1718,7 @@ void PeerListContent::paintEvent(QPaintEvent *e) {
 			}
 		}
 		for (const auto &rect : fill) {
-			p.fillRect(rect, _st.item.button.textBg);
+			Ui::FillBackground(p, rect, _st.item.button.textBg);
 		}
 	}
 	p.translate(0, rowsTopCached);
@@ -2199,7 +2199,7 @@ void PeerListContent::paintRowContent(
 		}
 	});
 
-	p.fillRect(0, 0, outerWidth, _rowHeight, bg);
+	Ui::FillBackground(p, QRect(0, 0, outerWidth, _rowHeight), bg);
 	row->paintRipple(p, st, 0, 0, outerWidth);
 	row->paintUserpic(
 		p,
