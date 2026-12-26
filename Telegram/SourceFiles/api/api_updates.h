@@ -139,9 +139,13 @@ private:
 		const MTPVector<MTPUpdate> &updates,
 		SkipUpdatePolicy policy = SkipUpdatePolicy::SkipNone);
 	// Doesn't call sendHistoryChangeNotifications itself.
-	void feedMessageIds(const MTPVector<MTPUpdate> &updates);
+	void feedMessageIds(
+		const MTPVector<MTPUpdate> &updates,
+		base::flat_set<FullMsgId> *sent = nullptr);
 	// Doesn't call sendHistoryChangeNotifications itself.
-	void feedUpdate(const MTPUpdate &update);
+	void feedUpdate(
+		const MTPUpdate &update,
+		base::flat_set<FullMsgId> *sent = nullptr);
 
 	void applyConvertToScheduledOnSend(
 		const MTPVector<MTPUpdate> &other,

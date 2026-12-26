@@ -351,8 +351,11 @@ void Updates::feedUpdateVector(
 	} else if (policy == SkipUpdatePolicy::SkipExceptGroupCallParticipants) {
 		return;
 	}
+	auto sent = base::flat_set<FullMsgId>();
 	if (policy == SkipUpdatePolicy::SkipNone) {
 		applyConvertToScheduledOnSend(updates);
+		feedMessageIds(updates, &sent);
+		policy = SkipUpdatePolicy::SkipMessageIds;
 	}
 	for (const auto &entry : std::as_const(list)) {
 		const auto type = entry.type();
@@ -363,7 +366,15 @@ void Updates::feedUpdateVector(
 				&& type != mtpc_updateGroupCallChainBlocks)) {
 			continue;
 		}
-		feedUpdate(entry);
+		feedUpdate(entry, &sent);
+	}
+	for (const auto &id : sent) {
+		if (const auto item = session().data().message(id)) {
+			item->addToMessagesIndex();
+			if (item->isUploading() && !item->isEditingMedia()) {
+				api().requestMessageData(item->history()->peer, item->id, nullptr);
+			}
+		}
 	}
 	session().data().sendHistoryChangeNotifications();
 }
@@ -377,10 +388,12 @@ void Updates::checkForSentToScheduled(const MTPUpdates &updates) {
 	});
 }
 
-void Updates::feedMessageIds(const MTPVector<MTPUpdate> &updates) {
+void Updates::feedMessageIds(
+		const MTPVector<MTPUpdate> &updates,
+		base::flat_set<FullMsgId> *sent) {
 	for (const auto &update : updates.v) {
 		if (update.type() == mtpc_updateMessageID) {
-			feedUpdate(update);
+			feedUpdate(update, sent);
 		}
 	}
 }
@@ -1733,7 +1746,19 @@ void Updates::applyUpdates(
 	session().data().sendHistoryChangeNotifications();
 }
 
-void Updates::feedUpdate(const MTPUpdate &update) {
+void Updates::feedUpdate(
+		const MTPUpdate &update,
+		base::flat_set<FullMsgId> *sent) {
+	const auto finishSent = [&](const MTPMessage &message, bool applied) {
+		if (!sent || sent->empty() || message.type() != mtpc_message) {
+			return;
+		}
+		const auto &data = message.c_message();
+		const auto id = FullMsgId(peerFromMTP(data.vpeer_id()), data.vid().v);
+		if (sent->remove(id) && !applied) {
+			session().data().updateExistingMessage(data);
+		}
+	};
 	switch (update.type()) {
 
 	// New messages.
@@ -1749,7 +1774,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 				return getDifference();
 			}
 		}
-		updateAndApply(d.vpts().v, d.vpts_count().v, update);
+		const auto applied = updateAndApply(d.vpts().v, d.vpts_count().v, update);
+		finishSent(d.vmessage(), applied);
 	} break;
 
 	case mtpc_updateNewChannelMessage: {
@@ -1767,11 +1793,17 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
 				MTP_LOG(0, ("Skipping new channel message because getting the difference."));
+				finishSent(d.vmessage(), false);
 				return;
 			}
-			channel->ptsUpdateAndApply(d.vpts().v, d.vpts_count().v, update);
+			const auto applied = channel->ptsUpdateAndApply(
+				d.vpts().v,
+				d.vpts_count().v,
+				update);
+			finishSent(d.vmessage(), applied);
 		} else {
 			applyUpdateNoPtsCheck(update);
+			finishSent(d.vmessage(), true);
 		}
 	} break;
 
@@ -1812,7 +1844,10 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 					const auto existing = session().data().message(
 						id.peer,
 						newId);
-					if (existing && !local->mainView()) {
+					const auto peer = local->history()->peer;
+					const auto group = peer->isChat() || peer->isMegagroup();
+					if (existing && (!local->mainView()
+						|| (group && existing->mainView()))) {
 						const auto history = local->history();
 						Tgw::MoveStorage(local, existing);
 						local->destroy();
@@ -1827,6 +1862,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 								local->date());
 						}
 						local->setRealId(newId);
+						if (sent && group && local->isRegular() && local->out()) {
+							sent->emplace(local->fullId());
+						}
 						if (const auto topic = local->topic()) {
 							topic->applyMaybeLast(local);
 						}

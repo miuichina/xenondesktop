@@ -625,7 +625,11 @@ not_null<HistoryItem*> History::createItem(
 		if (detachExistingItem) {
 			result->removeMainView(Data::ViewRemovalReason::Detached);
 		}
-		if (result->needsUpdateForVideoQualities(message)) {
+		if (result->isRegular() && result->out() && result->isUploading()
+			&& !result->isEditingMedia() && !result->isLocalUpdateMedia()
+			&& message.type() == mtpc_message && message.c_message().vmedia()) {
+			result->applySentMessage(message.c_message());
+		} else if (result->needsUpdateForVideoQualities(message)) {
 			owner().updateEditedMessage(message);
 		}
 		return result;
