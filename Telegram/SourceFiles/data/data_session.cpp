@@ -412,7 +412,12 @@ Session::Session(not_null<Main::Session*> session)
 			if (!item->isHistoryEntry() || item->isService()) {
 				continue;
 			}
-			if (!item->out() && senders.contains(item->from()->id)) {
+			const auto reply = item->Get<HistoryMessageReply>();
+			const auto author = reply && reply->resolvedMessage
+				? reply->resolvedMessage->from()->id
+				: reply ? reply->fields().externalSenderId : PeerId();
+			if ((!item->out() && senders.contains(item->from()->id))
+				|| (author && senders.contains(author))) {
 				ids.push_back(item->fullId());
 			}
 		}

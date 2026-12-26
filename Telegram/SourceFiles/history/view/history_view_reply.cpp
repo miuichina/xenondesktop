@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h"
+#include "core/xenon_chat_settings.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
@@ -360,8 +361,17 @@ void Reply::update(
 	const auto &fields = data->fields();
 	const auto &quote = fields.displayQuote();
 	const auto message = data->resolvedMessage.get();
+	if (const auto id = fields.externalSenderId) {
+		_externalSender = view->history()->owner().peer(id);
+	} else {
+		_externalSender = nullptr;
+	}
+	const auto author = message ? message->from().get() : _externalSender;
+	const auto blocked = Core::XenonChatSettings::HideBlockedMessages.value()
+		&& author && author->isUser() && author->isBlocked();
+	_blocked = blocked;
 	const auto restricted = message
-		&& !message->computeUnavailableReason().isEmpty();
+		&& (blocked || !message->computeUnavailableReason().isEmpty());
 	const auto media = (message && !restricted)
 		? message->media()
 		: nullptr;
@@ -388,19 +398,16 @@ void Reply::update(
 		: nullptr;
 	const auto story = data->resolvedStory.get();
 	const auto externalMedia = fields.externalMedia.get();
-	if (!_externalSender) {
-		if (const auto id = fields.externalSenderId) {
-			_externalSender = view->history()->owner().peer(id);
-		}
-	}
-	_colorPeer = message
+	_colorPeer = blocked
+		? nullptr
+		: message
 		? message->contentColorsFrom()
 		: story
 		? story->peer().get()
 		: _externalSender
 		? _externalSender
 		: nullptr;
-	_hiddenSenderColorIndexPlusOne = (!_colorPeer && message)
+	_hiddenSenderColorIndexPlusOne = (!blocked && !_colorPeer && message)
 		? (message->originalHiddenSenderInfo()->colorIndex + 1)
 		: 0;
 	_hasBackgroundEmoji = hasBackgroundEmoji();
@@ -409,16 +416,16 @@ void Reply::update(
 		: (messagePoll && fields.pollOption.isEmpty())
 		? &messagePoll->attachedMedia
 		: nullptr;
-	const auto hasPreview = !restricted
+	const auto hasPreview = !blocked && !restricted
 		&& ((story && story->hasReplyPreview())
 			|| (media && media->hasReplyPreview())
 			|| (externalMedia && externalMedia->hasReplyPreview())
 			|| (pollMediaPtr
 				&& (pollMediaPtr->photo || pollMediaPtr->document)));
 	_hasPreview = hasPreview ? 1 : 0;
-	_displaying = data->displaying() ? 1 : 0;
-	_multiline = data->multiline() ? 1 : 0;
-	const auto hasQuoteIcon = _displaying
+	_displaying = (blocked || data->displaying()) ? 1 : 0;
+	_multiline = (!blocked && data->multiline()) ? 1 : 0;
+	const auto hasQuoteIcon = !blocked && _displaying
 		&& fields.manualQuote
 		&& !quote.empty();
 	_hasQuoteIcon = hasQuoteIcon ? 1 : 0;
@@ -428,7 +435,9 @@ void Reply::update(
 		.session = &view->history()->session(),
 		.repaint = repaint,
 	}));
-	const auto text = (!_displaying && data->unavailable())
+	const auto text = blocked
+		? TextWithEntities{ u"-"_q }
+		: (!_displaying && data->unavailable())
 		? TextWithEntities()
 		: task
 		? Ui::Text::Colorized(task->completionDate
@@ -476,9 +485,10 @@ void Reply::update(
 		_text.setSpoilerRevealed(true, anim::type::instant);
 	}
 
+	_nameVersion = 0;
 	updateName(view, data);
 
-	if (_displaying) {
+	if (_displaying && !blocked) {
 		setLinkFrom(view, data);
 		if (!media
 			|| !media->hasReplyPreview()
@@ -488,6 +498,7 @@ void Reply::update(
 			_spoiler = std::make_unique<Ui::SpoilerAnimation>(repaint);
 		}
 	} else {
+		_link = nullptr;
 		_spoiler = nullptr;
 	}
 }
@@ -615,6 +626,9 @@ QString Reply::senderName(
 bool Reply::isNameUpdated(
 		not_null<const Element*> view,
 		not_null<HistoryMessageReply*> data) const {
+	if (_blocked) {
+		return false;
+	}
 	if (hasBackgroundEmoji() != _hasBackgroundEmoji) {
 		return true;
 	}
@@ -695,7 +709,7 @@ void Reply::updateName(
 	});
 	_name.setMarkedText(
 		st::fwdTextStyle,
-		nameFull,
+		_blocked ? TextWithEntities{ u"blocked"_q } : nameFull,
 		Ui::NameTextOptions(),
 		context);
 	if (sender) {
@@ -711,7 +725,7 @@ void Reply::updateName(
 				+ std::min(_text.maxWidth(), st::maxSignatureSize)),
 			st::normalFont->height);
 	_maxWidth = std::max(nameMaxWidth, optimalTextSize.width());
-	if (!data->displaying()) {
+	if (!_displaying) {
 		const auto unavailable = data->unavailable();
 		_stateText = ((fields.messageId || fields.storyId) && !unavailable)
 			? tr::lng_profile_loading(tr::now)
