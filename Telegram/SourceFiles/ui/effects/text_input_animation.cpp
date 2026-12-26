@@ -614,7 +614,7 @@ std::vector<Glyph> InputAnimation::capture(int start, int end) {
 			const auto right = positionRect(next);
 			const auto rect = QRectF(std::min(left.x(), right.x()), left.y(),
 				std::abs(right.x() - left.x()), left.height()).toAlignedRect();
-			if (!rect.isEmpty() && _line->rect().contains(rect)
+			if (!rect.isEmpty() && _line->rect().intersects(rect)
 				&& !display.mid(position, next - position).trimmed().isEmpty()) {
 				const auto dpr = _line->devicePixelRatioF();
 				auto image = QImage((QSizeF(rect.size()) * dpr).toSize(),
@@ -635,13 +635,6 @@ std::vector<Glyph> InputAnimation::capture(int start, int end) {
 	const auto &text = _observedText;
 	if (end <= start || start < 0 || end > text.size() || !_overlay) return result;
 	const auto viewportRect = viewport()->rect();
-	const auto topLeft = _edit->cursorForPosition(viewportRect.topLeft()).position();
-	const auto topRight = _edit->cursorForPosition(viewportRect.topRight()).position();
-	const auto bottomLeft = _edit->cursorForPosition(viewportRect.bottomLeft()).position();
-	const auto bottomRight = _edit->cursorForPosition(viewportRect.bottomRight()).position();
-	start = std::max(start, std::min(topLeft, topRight));
-	end = std::min(end, std::max(bottomLeft, bottomRight));
-	if (end <= start) return result;
 	auto boundary = QTextBoundaryFinder(QTextBoundaryFinder::Grapheme, text);
 	boundary.setPosition(start);
 	if (!boundary.isAtBoundary()) {
@@ -663,7 +656,7 @@ std::vector<Glyph> InputAnimation::capture(int start, int end) {
 			&& left.top() == right.top()) {
 			const auto rect = QRect(std::min(left.x(), right.x()), left.y(),
 				std::abs(right.x() - left.x()), left.height());
-			if (!rect.isEmpty() && viewport()->rect().contains(rect)) {
+			if (!rect.isEmpty() && viewportRect.intersects(rect)) {
 				const auto dpr = _edit->devicePixelRatioF();
 				auto image = QImage((QSizeF(rect.size()) * dpr).toSize(),
 					QImage::Format_ARGB32_Premultiplied);
@@ -674,6 +667,10 @@ std::vector<Glyph> InputAnimation::capture(int start, int end) {
 				const auto layout = block.layout();
 				if (layout) {
 					const auto line = layout->lineForTextPosition(position - block.position());
+					if (!line.isValid()) {
+						position = next;
+						continue;
+					}
 					const auto offset = QPointF(left.x() - line.cursorToX(position - block.position()),
 						left.y() - line.y());
 					p.setPen(_edit->palette().color(QPalette::Text));
