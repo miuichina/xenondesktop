@@ -78,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_copy_selection.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_drag.h"
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_element_overlay.h"
 #include "history/view/history_view_emoji_interactions.h"
 #include "history/view/history_view_message.h"
@@ -1667,7 +1668,11 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			: isUnread
 			? unreadShown()
 			: yShown(top + height / 2);
-		if (readOnAppearance
+		if (isUnread && HistoryView::IsHiddenByBlock(view)
+			&& item->isRegular() && !item->isRestoredDeleted()
+			&& yShown(top + height)) {
+			readTill = item;
+		} else if (readOnAppearance
 			&& !isSponsored
 			&& item->history() == _history
 			&& view->hasVisibleContent(
@@ -4645,6 +4650,15 @@ void HistoryInner::checkActivation() {
 		return;
 	}
 	if (_history->loadedAtBottom() && _visibleAreaBottom >= height()) {
+		if (!_history->isEmpty() && _visibleAreaTop < _visibleAreaBottom) {
+			const auto view = _history->blocks.back()->messages.back().get();
+			const auto item = view->data();
+			if (HistoryView::IsHiddenByBlock(view)
+				&& item->isRegular() && !item->isRestoredDeleted()
+				&& item->unread(_history)) {
+				session().data().histories().readInboxTill(item);
+			}
+		}
 		// Clear possible message notifications.
 		// Side-effect: Also clears all notifications from forum topics.
 		Core::App().notifications().clearFromHistory(_history);

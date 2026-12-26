@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/painter.h"
 
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_message_shot.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "base/options.h"
@@ -6137,6 +6138,9 @@ MessagesBarData ChatWidget::listMessagesBar(
 				session().api().markContentsRead(item);
 			}
 			listMarkReadTill(item);
+			continue;
+		}
+		if (IsHiddenByBlock(elements[i])) {
 			continue;
 		}
 		if (!readBoundaryLoaded) {

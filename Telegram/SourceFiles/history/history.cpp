@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_todo_list.h"
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_layout.h"
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_element.h"
 #include "history/view/history_view_item_preview.h"
 #include "history/view/history_view_translate_tracker.h"
@@ -2798,9 +2799,18 @@ void History::getNextScrollTopItem(HistoryBlock *block, int32 i) {
 }
 
 void History::addUnreadBar() {
-	if (!_unreadBarView && _firstUnreadView && unreadCount()) {
-		_unreadBarView = _firstUnreadView;
-		_unreadBarView->createUnreadBar(tr::lng_unread_bar_some());
+	if (_unreadBarView || !_firstUnreadView || !unreadCount()) {
+		return;
+	}
+	auto view = _firstUnreadView;
+	if (HistoryView::IsHiddenByBlock(view)) {
+		do {
+			view = view->nextDisplayedInBlocks();
+		} while (view && (!view->data()->isRegular() || view->data()->out()));
+	}
+	if (view) {
+		_unreadBarView = view;
+		view->createUnreadBar(tr::lng_unread_bar_some());
 	}
 }
 
@@ -4798,6 +4808,11 @@ void HistoryBlock::refreshView(not_null<Element*> view) {
 
 	messages[itemIndex] = std::move(refreshed);
 	messages[itemIndex]->attachToBlock(this, itemIndex);
+	if (_history->unreadBar() == messages[itemIndex].get()
+		&& HistoryView::IsHiddenByBlock(messages[itemIndex].get())) {
+		_history->destroyUnreadBar();
+		_history->addUnreadBar();
+	}
 	if (itemIndex + 1 < messages.size()) {
 		messages[itemIndex + 1]->previousInBlocksChanged();
 	} else if (blockIndex + 1 < _history->blocks.size()) {

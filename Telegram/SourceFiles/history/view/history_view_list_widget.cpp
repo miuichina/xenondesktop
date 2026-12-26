@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_copy_selection.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_drag.h"
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_element.h"
 #include "history/view/history_view_element_overlay.h"
 #include "history/view/history_view_emoji_interactions.h"
@@ -1622,8 +1623,13 @@ void ListWidget::checkUnreadBarCreation(bool markLastAsRead) {
 		if (i == end(_items)) {
 			return;
 		}
-		_bar.element = *i;
-	} else {
+		if (IsHiddenByBlock(*i)) {
+			_barItemId = FullMsgId();
+		} else {
+			_bar.element = *i;
+		}
+	}
+	if (!_bar.element) {
 		auto data = _delegate->listMessagesBar(
 			_items,
 			markLastAsRead);
@@ -3512,6 +3518,16 @@ void ListWidget::checkActivation() {
 		return;
 	}
 	if (base::options::value<bool>(kOptionReadOnAppearance)) {
+		if (!_items.empty() && _context != Context::ChatPreview) {
+			const auto view = _items.back();
+			const auto item = view->data();
+			if (IsHiddenByBlock(view)
+				&& item->isRegular() && !item->isRestoredDeleted()
+				&& _delegate->listElementShownUnread(view)
+				&& _visibleBottom >= itemTop(view) + view->height()) {
+				_delegate->listMarkReadTill(item);
+			}
+		}
 		update();
 		return;
 	}
@@ -3740,7 +3756,11 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 				: isUnread
 				? unreadShown()
 				: yShown(top + height / 2));
-		if (readOnAppearance
+		if (isUnread && IsHiddenByBlock(view)
+			&& _context != Context::ChatPreview && !item->isRestoredDeleted()
+			&& yShown(top + height)) {
+			readTill = item;
+		} else if (readOnAppearance
 			&& !isSponsored
 			&& _context != Context::ChatPreview
 			&& view->hasVisibleContent(
@@ -6599,7 +6619,11 @@ void ListWidget::viewReplaced(not_null<const Element*> was, Element *now) {
 	if (_bar.element == was.get()) {
 		const auto bar = _bar.element->Get<UnreadBar>();
 		_bar.element = now;
-		if (now && bar) {
+		if (now && IsHiddenByBlock(now)) {
+			_bar = {};
+			_barItemId = FullMsgId();
+			checkUnreadBarCreation();
+		} else if (now && bar) {
 			_bar.element->createUnreadBar(_barText.value());
 		}
 	}

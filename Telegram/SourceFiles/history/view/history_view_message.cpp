@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_message.h"
 
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_message_shot.h"
 
 #include "api/api_suggest_post.h"
@@ -1789,8 +1790,11 @@ void Message::refreshTopicButton() {
 }
 
 int Message::marginTop() const {
+	if (IsHiddenByBlock(this)) {
+		return 0;
+	}
 	auto result = 0;
-	if (!isHidden()) {
+	if (!isHiddenByGroup()) {
 		if (isAttachedToPrevious()) {
 			result += st::msgMarginTopAttached;
 		} else {
@@ -1832,6 +1836,9 @@ int Message::marginBottom() const {
 }
 
 void Message::draw(QPainter &p, PaintContext context) const {
+	if (IsHiddenByBlock(this)) {
+		return;
+	}
 	auto g = countGeometry();
 	if (g.width() < 1) {
 		return;
