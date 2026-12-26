@@ -1250,6 +1250,11 @@ void Gif::validateThumbCache(
 			&& (normal->width() < kUseNonBlurredThreshold)
 			&& (normal->height() < kUseNonBlurredThreshold))
 		: !videothumb;
+	const auto empty = !normal
+		&& !videothumb
+		&& !(_videoCoverMedia
+			? _videoCoverMedia->thumbnailInline()
+			: _dataMedia->thumbnailInline());
 	const auto ratio = style::DevicePixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
@@ -1257,6 +1262,7 @@ void Gif::validateThumbCache(
 	if (_thumbCache.size() == (scaled * ratio)
 		&& _thumbCacheRounding == rounding
 		&& _thumbCacheBlurred == blurred
+		&& _thumbCacheEmpty == empty
 		&& _thumbIsEllipse == isEllipse) {
 		return;
 	}
@@ -1266,6 +1272,8 @@ void Gif::validateThumbCache(
 		: Images::Round(std::move(cache), MediaRoundingMask(rounding));
 	_thumbCacheRounding = rounding;
 	_thumbCacheBlurred = blurred;
+	_thumbCacheEmpty = empty;
+	_thumbIsEllipse = isEllipse;
 }
 
 QImage Gif::prepareThumbCache(QSize outer) const {

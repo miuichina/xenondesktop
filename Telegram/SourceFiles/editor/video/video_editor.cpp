@@ -806,6 +806,7 @@ void VideoEditor::refreshCoverPreview() {
 		* 2;
 	auto mods = VideoModifications{
 		.geometry = _geometry,
+		.till = CutTill(_timeline->till(), _duration),
 		.cover = _cover,
 	};
 	mods.geometry.crop = _crop->saveCropRect();
