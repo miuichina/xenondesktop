@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:BUILD_ROOT\Libraries", "$env:BUILD_ROOT\ThirdParty", "$env:GITHUB_WORKSPACE\logs" | Out-Null
-          $key = '${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**', 'TBuild/tdesktop/Telegram/build/qt_version.py') }}'
+          $key = '${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**', 'TBuild/tdesktop/Telegram/build/qt_version.py', 'TBuild/tdesktop/cmake/external/angle/qt.cmake') }}'
           "DEPENDENCY_RECIPE_KEY=$key" >> $env:GITHUB_ENV
           "PREVIOUS_DEPENDENCY_KEY=windows-x64-msvc144-qt6-release-v2-$key" >> $env:GITHUB_ENV
           "LEGACY_DEPENDENCY_KEY=windows-x64-msvc144-qt6-release-v1-$key" >> $env:GITHUB_ENV
@@ -151,18 +151,44 @@ jobs:
         shell: pwsh
         run: |
           $prepare = "$env:SOURCE_ROOT\Telegram\build\prepare\win.bat"
-          $qtPatches = "$env:BUILD_ROOT\Libraries\win64\qt6_windows7"
-          if (!(Get-ChildItem -LiteralPath $qtPatches -Filter '*.patch' -File -ErrorAction SilentlyContinue)) {
-            & $prepare silent qt6_windows7 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE\logs\qt-patches-cache-repair.log"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $libs = "$env:BUILD_ROOT\Libraries\win64"
+          $required = @{
+            qt6_windows7 = @('*.patch')
+            tlottie = @('Cargo.toml', 'src\lib.rs')
+            'wallet-engine' = @('Cargo.toml', 'src\lib.rs', 'bindgen\cpp\bindgen\Cargo.toml')
+            tinyasr = @('Cargo.toml', 'src\lib.rs', 'include\tinyasr.h')
+            tinylid = @('Cargo.toml', 'src\lib.rs')
+            tmath = @('Cargo.toml', 'ffi\src\lib.rs')
+            tmarkdown = @('Cargo.toml', 'ffi\src\lib.rs')
+            tdesktop_rust = @('out\lib\tdesktop_rust.lib', 'out\src\wallet_engine\wallet_engine.cpp', 'out\include\tinyasr\tinyasr.h')
           }
-          $rust = "$env:BUILD_ROOT\Libraries\win64\tdesktop_rust"
-          if ((Test-Path "$rust\out\lib\tdesktop_rust.lib") -and !(Test-Path "$rust\out\src\wallet_engine\wallet_engine.cpp")) {
-            & $prepare silent tlottie wallet-engine tdesktop_rust 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE\logs\cache-repair.log"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rust = "$libs\tdesktop_rust\out"
+          $header = "$libs\tinyasr\include\tinyasr.h"
+          $installed = "$rust\include\tinyasr\tinyasr.h"
+          $rebuildRust = $false
+          foreach ($stage in $required.Keys) {
+            $key = "$libs\cache_keys\$stage"
+            if (!(Test-Path -LiteralPath $key -PathType Leaf)) { continue }
+            foreach ($path in $required[$stage]) {
+              if (Test-Path "$libs\$stage\$path" -PathType Leaf) { continue }
+              Write-Host "Incomplete dependency cache for $stage, missing $path"
+              Remove-Item -LiteralPath $key -Force
+              if ($stage -ne 'qt6_windows7') { $rebuildRust = $true }
+              break
+            }
+          }
+          $rustKey = "$libs\cache_keys\tdesktop_rust"
+          if (Test-Path -LiteralPath $rustKey -PathType Leaf) {
+            if ($rebuildRust -or !(Test-Path -LiteralPath $header) -or
+                (Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $header).Hash) {
+              Remove-Item -LiteralPath $rustKey -Force
+            }
           }
           & $prepare silent 2>&1 | Tee-Object "$env:GITHUB_WORKSPACE\logs\dependencies.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $header).Hash) {
+            throw 'The packaged tinyasr header does not match the pinned sources'
+          }
 
       - name: Reduce dependency cache size
         if: steps.dependencies.outputs.cache-hit != 'true'
@@ -171,6 +197,7 @@ jobs:
           $root = (Resolve-Path "$env:BUILD_ROOT\Libraries").Path
           $files = Get-ChildItem -LiteralPath $root -File -Recurse -Force
           foreach ($file in $files) {
+            if ($file.FullName -match '\\win64\\(tlottie|wallet-engine|tinyasr|tinylid|tmath|tmarkdown)\\' -and $file.FullName -notmatch '\\(\.git|target)\\') { continue }
             if ($file.FullName -match '\\tdesktop_rust\\out\\' -or $file.Extension -match '^\.(lib|a|exe|h|hpp|inc|cmake|pc|patch)$' -or $file.FullName -match '\\(include|objects-[^\\]+|cache_keys|patches|nv-codec-headers)\\') { continue }
             if (!$file.FullName.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected cleanup path' }
             Remove-Item -LiteralPath $file.FullName -Force
