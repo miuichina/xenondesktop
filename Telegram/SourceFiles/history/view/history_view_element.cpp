@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_element.h"
 
+#include "history/view/history_view_blocked.h"
 #include "history/view/history_view_message_shot.h"
 
 #include "ayu/deleted_messages.h"
@@ -21,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/ui_integration.h"
+#include "core/xenon_chat_settings.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/sponsored_messages.h"
 #include "data/data_channel.h"
@@ -1757,7 +1759,23 @@ bool Element::isHiddenByGroup() const {
 }
 
 bool Element::isHidden() const {
-	return isHiddenByGroup();
+	return isHiddenByGroup() || IsHiddenByBlock(this);
+}
+
+bool IsHiddenByBlock(not_null<const Element*> view) {
+	const auto item = view->data();
+	const auto context = view->context();
+	return item->from()->isBlocked()
+		&& item->from()->isUser()
+		&& Core::XenonChatSettings::HideBlockedMessages.value()
+		&& item->isHistoryEntry()
+		&& !item->out()
+		&& !item->isService()
+		&& (context == Context::History
+			|| context == Context::Replies
+			|| context == Context::Monoforum
+			|| context == Context::Pinned
+			|| context == Context::ChatPreview);
 }
 
 bool Element::hasVisibleContent(int visibleTop, int visibleBottom) const {

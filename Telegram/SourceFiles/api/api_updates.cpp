@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/emoji_interactions.h"
 #include "chat_helpers/stickers_dice_pack.h"
 #include "core/application.h"
+#include "core/xenon_chat_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
@@ -2407,7 +2408,13 @@ void Updates::feedUpdate(
 
 	case mtpc_updatePeerBlocked: {
 		const auto &d = update.c_updatePeerBlocked();
-		if (const auto peer = session().data().peerLoaded(peerFromMTP(d.vpeer_id()))) {
+		const auto id = peerFromMTP(d.vpeer_id());
+		const auto track = peerIsUser(id)
+			&& Core::XenonChatSettings::HideBlockedMessages.value();
+		const auto peer = track
+			? session().data().peer(id).get()
+			: session().data().peerLoaded(id);
+		if (peer) {
 			peer->setIsBlocked(d.is_blocked());
 		}
 	} break;

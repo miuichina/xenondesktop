@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/mime_type.h" // Core::IsMimeSticker
+#include "core/xenon_chat_settings.h"
 #include "data/business/data_business_chatbots.h"
 #include "data/business/data_business_info.h"
 #include "data/business/data_shortcut_messages.h"
@@ -400,6 +401,52 @@ Session::Session(not_null<Main::Session*> session)
 	setupChannelLeavingViewer();
 	setupPeerNameViewer();
 	setupUserIsContactViewer();
+
+	const auto blocked = _lifetime.make_state<base::flat_set<PeerId>>();
+	const auto refreshBlocked = [=](const base::flat_set<PeerId> &senders) {
+		if (senders.empty()) {
+			return;
+		}
+		auto ids = std::vector<FullMsgId>();
+		for (const auto &[item, views] : _views) {
+			if (!item->isHistoryEntry() || item->isService()) {
+				continue;
+			}
+			if (!item->out() && senders.contains(item->from()->id)) {
+				ids.push_back(item->fullId());
+			}
+		}
+		for (const auto id : ids) {
+			if (const auto item = message(id)) {
+				requestItemViewRefresh(item);
+			}
+		}
+	};
+	Core::XenonChatSettings::HideBlockedMessages.changes(
+	) | rpl::on_next([=] {
+		refreshBlocked(*blocked);
+	}, _lifetime);
+
+	const auto changedBlocked = _lifetime.make_state<base::flat_set<PeerId>>();
+	session->changes().peerUpdates(
+		PeerUpdate::Flag::IsBlocked
+	) | rpl::on_next([=](const PeerUpdate &update) {
+		if (!update.peer->isUser()) {
+			return;
+		}
+		const auto id = update.peer->id;
+		const auto toggled = update.peer->isBlocked()
+			? blocked->emplace(id).second
+			: blocked->remove(id);
+		if (toggled && Core::XenonChatSettings::HideBlockedMessages.value()) {
+			changedBlocked->emplace(id);
+			if (changedBlocked->size() == 1) {
+				crl::on_main(_session, [=] {
+					refreshBlocked(base::take(*changedBlocked));
+				});
+			}
+		}
+	}, _lifetime);
 
 	session->changes().peerUpdates(
 		PeerUpdate::Flag::VerifyInfo

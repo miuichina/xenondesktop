@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#include "core/xenon_chat_settings.h"
 #include "data/data_changes.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
@@ -49,11 +50,47 @@ BlockedPeers::Slice TLToSlice(
 	});
 }
 
+void LoadBlockedUsers(
+		not_null<MTP::Sender*> sender,
+		not_null<Main::Session*> session,
+		int offset) {
+	sender->request(MTPcontacts_GetBlocked(
+		MTP_flags(0),
+		MTP_int(offset),
+		MTP_int(kBlockedPerPage)
+	)).done([=](const MTPcontacts_Blocked &result) {
+		const auto slice = TLToSlice(result, session->data());
+		for (const auto &item : slice.list) {
+			if (peerIsUser(item.id)) {
+				session->data().peer(item.id)->setIsBlocked(true);
+			}
+		}
+		const auto next = offset + int(slice.list.size());
+		if (next > offset && next < slice.total) {
+			LoadBlockedUsers(sender, session, next);
+		}
+	}).send();
+}
+
 } // namespace
 
 BlockedPeers::BlockedPeers(not_null<ApiWrap*> api)
 : _session(&api->session())
 , _api(&api->instance()) {
+	crl::on_main(_session, [=] {
+		const auto loading = _session->lifetime().make_state<rpl::lifetime>();
+		rpl::single() | rpl::then(
+			Core::XenonChatSettings::HideBlockedMessages.changes()
+		) | rpl::on_next([=] {
+			loading->destroy();
+			if (Core::XenonChatSettings::HideBlockedMessages.value()) {
+				LoadBlockedUsers(
+					loading->make_state<MTP::Sender>(&_session->mtp()),
+					_session,
+					0);
+			}
+		}, _session->lifetime());
+	});
 }
 
 bool BlockedPeers::Slice::Item::operator==(const Item &other) const {

@@ -251,6 +251,11 @@ const auto kMeta = BuildHelper({
 		Core::XenonChatSettings::HideRecordButton,
 		{ u"voice"_q, u"video"_q, u"microphone"_q });
 	addChatToggle(
+		u"xenon/hide_blocked_messages"_q,
+		u"Hide messages from blocked users"_q,
+		Core::XenonChatSettings::HideBlockedMessages,
+		{ u"blocked"_q, u"messages"_q });
+	addChatToggle(
 		u"xenon/hide_greeting_stickers"_q,
 		u"Hide greeting stickers"_q,
 		Core::XenonChatSettings::HideGreetingStickers,
