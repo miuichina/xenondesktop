@@ -5,5 +5,6 @@
 namespace Core::XenonChatSettings {
 
 extern base::options::toggle HideRecordButton;
+extern base::options::toggle HideGreetingStickers;
 
 } // namespace Core::XenonChatSettings

@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/stickers_lottie.h"
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h"
+#include "core/xenon_chat_settings.h"
 #include "countries/countries_instance.h"
 #include "data/business/data_business_common.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -754,19 +755,26 @@ bool AboutView::refresh() {
 			setItem(makeNewPeerInfo(user), nullptr);
 			return true;
 		} else if (user && !user->isSelf() && displayedEmpty()) {
-			if (_item) {
+			const auto hide = Core::XenonChatSettings::HideGreetingStickers.value();
+			if (_item && _introHidden == hide) {
 				return false;
-			} else if (user->requiresPremiumToWrite()
+			}
+			_introHidden = hide;
+			if (user->requiresPremiumToWrite()
 				&& !user->session().premium()) {
 				setItem(makePremiumRequired(), nullptr);
 			} else if (user->isBlocked()) {
 				setItem(makeBlocked(), nullptr);
-			} else if (user->businessDetails().intro) {
+			} else if (!hide && user->businessDetails().intro) {
 				makeIntro(user);
 			} else if (const auto stars = user->starsPerMessageChecked()) {
 				setItem(makeStarsPerMessage(stars), nullptr);
-			} else {
+			} else if (!hide) {
 				makeIntro(user);
+			} else if (_item) {
+				setItem({}, nullptr);
+			} else {
+				return false;
 			}
 			return true;
 		} else if (monoforum && displayedEmpty()) {
@@ -898,7 +906,9 @@ rpl::producer<not_null<DocumentData*>> AboutView::sendIntroSticker() const {
 }
 
 rpl::producer<> AboutView::refreshRequests() const {
-	return _refreshRequests.events();
+	return rpl::merge(
+		_refreshRequests.events(),
+		Core::XenonChatSettings::HideGreetingStickers.changes());
 }
 
 rpl::producer<> AboutView::destroyRequests() const {

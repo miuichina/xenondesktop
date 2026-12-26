@@ -250,6 +250,11 @@ const auto kMeta = BuildHelper({
 		u"Hide record button"_q,
 		Core::XenonChatSettings::HideRecordButton,
 		{ u"voice"_q, u"video"_q, u"microphone"_q });
+	addChatToggle(
+		u"xenon/hide_greeting_stickers"_q,
+		u"Hide greeting stickers"_q,
+		Core::XenonChatSettings::HideGreetingStickers,
+		{ u"hello"_q, u"welcome"_q, u"intro"_q });
 
 	auto &hideAds = base::options::lookup<bool>(Data::kOptionHideAds);
 	const auto ads = builder.addButton({

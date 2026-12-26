@@ -77,6 +77,7 @@ private:
 
 	DocumentData *_helloChosen = nullptr;
 	DocumentData *_sticker = nullptr;
+	bool _introHidden = false;
 	int _version = 0;
 
 	rpl::event_stream<not_null<DocumentData*>> _sendIntroSticker;
