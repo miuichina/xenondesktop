@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
 #include "core/ui_integration.h"
+#include "core/xenon_chat_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
@@ -205,6 +206,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/message_sending_text_flight.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/effects/snowflakes.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/image/image.h"
 #include "ui/text/format_values.h"
@@ -420,6 +422,9 @@ HistoryWidget::HistoryWidget(
 	}, lifetime());
 
 	_scroll->setHandleTouch(false);
+	Ui::SetupSnowflakes(
+		_scroll.data(),
+		Core::XenonChatSettings::SnowInChatsValue());
 	_scroll->lockWheelDirection();
 	const auto crossAxis = [=](QPoint delta, Qt::ScrollPhase phase) {
 		return _list && _list->consumeScrollAction(delta, phase);

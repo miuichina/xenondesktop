@@ -7,10 +7,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/effects/snowflakes.h"
 
-#include "base/random.h"
-#include "ui/effects/animation_value_f.h"
+#include "core/xenon_chat_settings.h"
 #include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "ui/rp_widget.h"
 
+#include "styles/style_widgets.h"
+
+#include <QtCore/QRandomGenerator>
 #include <QtCore/QtMath>
 
 namespace Ui {
@@ -73,144 +77,108 @@ namespace {
 
 } // namespace
 
-Snowflakes::Snowflakes(Fn<void(const QRect &r)> updateCallback)
-: _lifeLength({ 300 * 2, 100 * 2 })
-, _deathTime({ 2000 * 5, 100 * 5 })
-, _scale({ 60, 100 })
-, _velocity({ 20 * 7, 4 * 7 })
-, _angle({ 70, 40 })
-, _relativeX({ 0, 100 })
-, _relativeY({ -10, 70 })
-, _appearProgressTill(200. / _deathTime.from)
-, _disappearProgressAfter(_appearProgressTill)
-, _dotMargins(3., 3., 3., 3.)
-, _renderMargins(1., 1., 1., 1.)
-, _animation([=](crl::time now) {
-	if (now > _nextBirthTime && !_paused.at) {
-		createParticle(now);
-	}
-	if (_rectToUpdate.isValid()) {
-		updateCallback(base::take(_rectToUpdate));
+void SetupSnowflakes(
+		not_null<RpWidget*> widget,
+		rpl::producer<bool> enabled) {
+	const auto active = widget->lifetime().make_state<rpl::lifetime>();
+	rpl::combine(
+		std::move(enabled),
+		widget->shownValue(),
+		anim::Disables(),
+		PowerSaving::OnValue(PowerSaving::kChatBackground)
+	) | rpl::map([](bool enabled, bool shown, bool disabled, bool saving) {
+		return enabled && shown && !disabled && !saving;
+	}) | rpl::distinct_until_changed(
+	) | rpl::on_next([=](bool show) {
+		active->destroy();
+		widget->update();
+		if (!show) {
+			return;
+		}
+		const auto snow = active->make_state<Snowflakes>(
+			[=](const QRegion &region) { widget->update(region); });
+		Core::XenonChatSettings::SnowflakeCountValue(
+		) | rpl::on_next([=](int count) {
+			snow->setCount(count);
+			widget->update();
+		}, *active);
+		rpl::single() | rpl::then(
+			style::PaletteChanged()
+		) | rpl::on_next([=] {
+			snow->setBrush((st::windowBg->c.lightnessF() < 0.5)
+				? QColor(230, 230, 230)
+				: QColor(138, 179, 212, 180));
+		}, *active);
+		widget->paintRequest() | rpl::on_next([=] {
+			auto p = QPainter(widget);
+			snow->paint(p, widget->rect());
+		}, *active);
+	}, widget->lifetime());
+}
+
+Snowflakes::Snowflakes(Fn<void(const QRegion &region)> updateCallback)
+: _animation([=](crl::time now) {
+	if (!_regionToUpdate.isEmpty() && now >= _nextFrame) {
+		_nextFrame = now + 33;
+		updateCallback(base::take(_regionToUpdate));
 	}
 }) {
-	{
-		const auto from = _deathTime.from + _deathTime.length;
-		auto r = bytes::vector(from + 1);
-		base::RandomFill(r.data(), r.size());
-
-		const auto now = crl::now();
-		for (auto i = -from; i < 0; i += randomInterval(_lifeLength, r[-i])) {
-			createParticle(now + i);
-		}
-		updateCallback(_rectToUpdate);
-	}
 	if (!anim::Disabled()) {
 		_animation.start();
 	}
 }
 
-int Snowflakes::randomInterval(
-		const Interval &interval,
-		const bytes::type &random) const {
-	return interval.from + (uchar(random) % interval.length);
+void Snowflakes::setCount(int count) {
+	const auto previous = int(_particles.size());
+	_particles.resize(count);
+	const auto now = crl::now();
+	for (auto i = previous; i < count; ++i) {
+		_particles[i] = CreateParticle(now, true);
+	}
 }
 
-crl::time Snowflakes::timeNow() const {
-	return _paused.at ? _paused.at : (crl::now() - _paused.diff);
+Snowflakes::Particle Snowflakes::CreateParticle(crl::time now, bool initial) {
+	const auto random = QRandomGenerator::global();
+	const auto lifetime = random->bounded(8000, 13000);
+	const auto dx = (random->generateDouble() - 0.5) * 0.12;
+	const auto dy = 0.15 + random->generateDouble() * 0.25;
+	return {
+		.birthTime = now - (initial ? random->bounded(lifetime) : 0),
+		.lifetime = lifetime,
+		.scale = 0.35 + random->generateDouble() * 0.425,
+		.origin = QPointF(
+			random->generateDouble() * (1. - std::abs(dx)) - std::min(dx, 0.),
+			random->generateDouble() * (1. - dy)),
+		.travel = QPointF(dx, dy),
+	};
 }
 
 void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 	const auto opacity = p.opacity();
 	auto hq = PainterHighQualityEnabler(p);
-	p.setPen(Qt::NoPen);
-	p.setBrush(_brush);
-	const auto now = timeNow();
-	for (const auto &particle : _particles) {
+	const auto now = crl::now();
+	const auto size = _sprite.deviceIndependentSize();
+	for (auto &particle : _particles) {
+		if (now >= particle.birthTime + particle.lifetime) {
+			particle = CreateParticle(now, false);
+		}
 		const auto progress = (now - particle.birthTime)
-			/ float64(particle.deathTime - particle.birthTime);
-		if (progress > 1.) {
-			continue;
-		}
-		const auto appearProgress = std::clamp(
-			progress / _appearProgressTill,
-			0.,
-			1.);
-		const auto dissappearProgress = 1.
-			- (std::clamp(progress - _disappearProgressAfter, 0., 1.)
-				/ (1. - _disappearProgressAfter));
-
-		p.setOpacity(appearProgress * dissappearProgress * opacity);
-
-		const auto startX = rect.x() + rect.width() * particle.relativeX;
-		const auto startY = rect.y() + rect.height() * particle.relativeY;
-		const auto endX = startX + particle.velocityX;
-		const auto endY = startY + particle.velocityY;
-
-		const auto x = anim::interpolateF(startX, endX, progress);
-		const auto y = anim::interpolateF(startY, endY, progress);
-
-		if (particle.type == Type::Dot) {
-			const auto renderRect = QRectF(x, y, 0., 0.)
-				+ _dotMargins * particle.scale;
-			p.drawEllipse(renderRect);
-			_rectToUpdate |= renderRect.toRect() + _renderMargins;
-		} else if (particle.type == Type::Snowflake) {
-			const auto s = _sprite.size() / style::DevicePixelRatio();
-			const auto h = s.height() / 2.;
-			const auto pos = QPointF(x - h, y - h);
-			p.drawImage(pos, _sprite);
-			_rectToUpdate |= QRectF(pos, s).toRect() + _renderMargins;
-		}
+			/ float64(particle.lifetime);
+		const auto alpha = std::min({ 1., progress * 10., (1. - progress) * 5. });
+		const auto pos = particle.origin + progress * particle.travel;
+		auto target = QRectF(QPointF(), size * particle.scale);
+		target.moveCenter(rect.topLeft() + QPointF(
+			rect.width() * pos.x(),
+			rect.height() * pos.y()));
+		p.setOpacity(opacity * alpha);
+		p.drawImage(target, _sprite);
+		_regionToUpdate |= target.toAlignedRect() + QMargins(2, 2, 2, 2);
 	}
 	p.setOpacity(opacity);
 }
 
-void Snowflakes::setPaused(bool paused) {
-	paused |= anim::Disabled();
-	if (paused) {
-		_paused.diff = 0;
-		_paused.at = crl::now();
-	} else {
-		_paused.diff = _paused.at ? (crl::now() - _paused.at) : 0;
-		_paused.at = 0;
-	}
-}
-
 void Snowflakes::setBrush(QBrush brush) {
-	_brush = std::move(brush);
-	_sprite = PrepareSnowflake(_brush);
+	_sprite = PrepareSnowflake(std::move(brush));
 }
-
-void Snowflakes::createParticle(crl::time now) {
-	constexpr auto kRandomSize = 9;
-	auto random = bytes::vector(kRandomSize);
-	base::RandomFill(random.data(), random.size());
-
-	auto i = 0;
-	auto next = [&] { return random[i++]; };
-
-	_nextBirthTime = now + randomInterval(_lifeLength, next());
-
-	const auto angle = randomInterval(_angle, next());
-	const auto velocity = randomInterval(_velocity, next());
-	auto particle = Particle{
-		.birthTime = now,
-		.deathTime = now + randomInterval(_deathTime, next()),
-		.scale = float64(randomInterval(_scale, next())) / 100.,
-		.relativeX = float64(randomInterval(_relativeX, next())) / 100.,
-		.relativeY = float64(randomInterval(_relativeY, next())) / 100.,
-		.velocityX = std::cos(M_PI / 180. * angle) * velocity,
-		.velocityY = std::sin(M_PI / 180. * angle) * velocity,
-		.type = ((uchar(next()) % 2) == 1 ? Type::Snowflake : Type::Dot),
-	};
-	for (auto i = 0; i < _particles.size(); i++) {
-		if (particle.birthTime > _particles[i].deathTime) {
-			_particles[i] = particle;
-			return;
-		}
-	}
-	_particles.push_back(particle);
-}
-
 
 } // namespace Ui

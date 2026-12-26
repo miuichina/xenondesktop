@@ -260,6 +260,46 @@ const auto kMeta = BuildHelper({
 		u"Hide greeting stickers"_q,
 		Core::XenonChatSettings::HideGreetingStickers,
 		{ u"hello"_q, u"welcome"_q, u"intro"_q });
+	const auto snow = builder.addButton({
+		.id = u"xenon/snow_in_chats"_q,
+		.title = rpl::single(u"Snow in chats"_q),
+		.toggled = Core::XenonChatSettings::SnowInChatsValue(),
+		.keywords = { u"snowflakes"_q, u"winter"_q, u"menu"_q },
+	});
+	if (snow) {
+		snow->toggledChanges() | rpl::on_next([](bool enabled) {
+			Core::XenonChatSettings::SetSnowInChats(enabled);
+		}, snow->lifetime());
+	}
+	builder.scope([&] {
+		builder.add([](const WidgetContext &ctx) -> SectionBuilder::WidgetToAdd {
+			using namespace Core::XenonChatSettings;
+			auto control = MakeSliderWithLabel(
+				ctx.container,
+				st::settingsScale,
+				st::settingsScaleLabel,
+				st::normalFont->spacew * 2,
+				st::settingsScaleLabel.style.font->width(u"200"_q),
+				true);
+			const auto slider = control.slider;
+			const auto label = control.label;
+			slider->setAccessibleName(u"Snowflake count"_q);
+			slider->setPseudoDiscrete(
+				kMaxSnowflakes,
+				[](int index) { return index + 1; },
+				std::clamp(SnowflakeCount.value(), 1, kMaxSnowflakes),
+				[](int value) { SnowflakeCount.set(value); });
+			SnowflakeCountValue() | rpl::on_next([=](int value) {
+				label->setText(QString::number(value));
+			}, slider->lifetime());
+			return {
+				.widget = std::move(control.widget),
+				.margin = st::settingsBigScalePadding,
+			};
+		});
+	}, snow ? snow->toggledValue() : rpl::producer<bool>(nullptr));
+	builder.addDividerText(rpl::single(
+		u"Snow appears in chats and the main menu from December 24 through January 7. Manual changes last until the next seasonal switch."_q));
 
 	auto &hideAds = base::options::lookup<bool>(Data::kOptionHideAds);
 	const auto ads = builder.addButton({

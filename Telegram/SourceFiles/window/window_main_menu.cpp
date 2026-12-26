@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "core/click_handler_types.h"
 #include "core/update_channel.h"
+#include "core/xenon_chat_settings.h"
 #include "data/data_changes.h"
 #include "data/data_folder.h"
 #include "data/data_group_call.h"
@@ -85,20 +86,6 @@ namespace Window {
 namespace {
 
 constexpr auto kPlayStatusLimit = 2;
-
-[[nodiscard]] bool CanCheckSpecialEvent() {
-	static const auto result = [] {
-		const auto now = QDate::currentDate();
-		return (now.month() == 12) || (now.month() == 1 && now.day() == 1);
-	}();
-	return result;
-}
-
-[[nodiscard]] bool CheckSpecialEvent() {
-	const auto now = QDate::currentDate();
-	return (now.month() == 12 && now.day() >= 24)
-		|| (now.month() == 1 && now.day() == 1);
-}
 
 [[nodiscard]] rpl::producer<TextWithEntities> SetStatusLabel(
 		not_null<Main::Session*> session) {
@@ -428,41 +415,16 @@ MainMenu::MainMenu(
 
 	initResetScaleButton();
 
-	if (CanCheckSpecialEvent() && CheckSpecialEvent()) {
-		const auto snowLifetime = lifetime().make_state<rpl::lifetime>();
-		const auto rebuild = [=] {
-			const auto snowRaw = Ui::CreateChild<Ui::RpWidget>(this);
-			const auto snow = snowLifetime->make_state<Ui::Snowflakes>(
-				[=](const QRect &r) { snowRaw->update(r); });
-			snow->setBrush(QColor(230, 230, 230));
-			_showFinished.value(
-			) | rpl::on_next([=](bool shown) {
-				snow->setPaused(!shown);
-			}, snowRaw->lifetime());
-			snowRaw->paintRequest(
-			) | rpl::on_next([=](const QRect &r) {
-				auto p = QPainter(snowRaw);
-				p.fillRect(r, st::mainMenuBg);
-				drawName(p);
-				snow->paint(p, snowRaw->rect());
-			}, snowRaw->lifetime());
-			widthValue(
-			) | rpl::on_next([=](int width) {
-				snowRaw->setGeometry(0, 0, width, st::mainMenuCoverHeight);
-			}, snowRaw->lifetime());
-			snowRaw->show();
-			snowRaw->lower();
-			snowRaw->setAttribute(Qt::WA_TransparentForMouseEvents);
-			snowLifetime->add([=] { base::unique_qptr{ snowRaw }; });
-		};
-		Window::Theme::IsNightModeValue(
-		) | rpl::on_next([=](bool isNightMode) {
-			snowLifetime->destroy();
-			if (isNightMode) {
-				rebuild();
-			}
-		}, lifetime());
-	}
+	const auto cover = Ui::CreateChild<Ui::RpWidget>(this);
+	cover->setAttribute(Qt::WA_TransparentForMouseEvents);
+	cover->lower();
+	widthValue() | rpl::on_next([=](int width) {
+		cover->setGeometry(0, 0, width, st::mainMenuCoverHeight);
+	}, cover->lifetime());
+	Ui::SetupSnowflakes(cover, rpl::combine(
+		Core::XenonChatSettings::SnowInChatsValue(),
+		_showFinished.value(),
+		rpl::mappers::_1 && rpl::mappers::_2));
 
 	setupSwipe();
 }

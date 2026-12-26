@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
+#include "core/xenon_chat_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/recent_inline_bots.h"
@@ -118,6 +119,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/swipe_handler.h"
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/message_sending_text_flight.h"
+#include "ui/effects/snowflakes.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -569,6 +571,9 @@ ChatWidget::ChatWidget(
 	}, lifetime());
 
 	_scroll->setHandleTouch(false);
+	Ui::SetupSnowflakes(
+		_scroll.get(),
+		Core::XenonChatSettings::SnowInChatsValue());
 	_inner = _scroll->setOwnedWidget(object_ptr<ListWidget>(
 		this,
 		&controller->session(),
