@@ -7,6 +7,7 @@
 #include "chat_helpers/compose/compose_show.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "core/xenon_chat_settings.h"
 #include "core/xenon_updates.h"
 #include "core/xenon_settings_backup.h"
 #include "data/components/sponsored_messages.h"
@@ -224,6 +225,31 @@ const auto kMeta = BuildHelper({
 		}, read->lifetime());
 	}
 	builder.addDividerText(tr::lng_settings_xenon_read_on_appearance_about());
+
+	const auto addChatToggle = [&](QString id,
+			QString title,
+			base::options::toggle &option,
+			QStringList keywords) {
+		const auto button = builder.addButton({
+			.id = std::move(id),
+			.title = rpl::single(std::move(title)),
+			.toggled = rpl::single(option.value())
+				| rpl::then(option.changes() | rpl::map([&option] {
+					return option.value();
+				})),
+			.keywords = std::move(keywords),
+		});
+		if (button) {
+			button->toggledChanges() | rpl::on_next([&option](bool enabled) {
+				option.set(enabled);
+			}, button->lifetime());
+		}
+	};
+	addChatToggle(
+		u"xenon/hide_record_button"_q,
+		u"Hide record button"_q,
+		Core::XenonChatSettings::HideRecordButton,
+		{ u"voice"_q, u"video"_q, u"microphone"_q });
 
 	auto &hideAds = base::options::lookup<bool>(Data::kOptionHideAds);
 	const auto ads = builder.addButton({

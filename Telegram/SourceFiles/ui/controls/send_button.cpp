@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/send_button.h"
 
+#include "core/xenon_chat_settings.h"
 #include "lang/lang_keys.h"
 #include "lang/lang_tag.h"
 #include "lottie/lottie_icon.h"
@@ -28,6 +29,11 @@ constexpr auto kVoiceToRoundIndex = 0;
 constexpr auto kRoundToVoiceIndex = 1;
 constexpr auto kForbiddenOpacity = 0.5;
 
+[[nodiscard]] bool IsRecordType(SendButton::Type type) {
+	using Type = SendButton::Type;
+	return type == Type::Record || type == Type::Round;
+}
+
 } // namespace
 
 SendButton::SendButton(QWidget *parent, const style::SendButton &st)
@@ -35,6 +41,12 @@ SendButton::SendButton(QWidget *parent, const style::SendButton &st)
 , _st(st)
 , _lastRippleShape(currentRippleShape()) {
 	updateSize();
+	Core::XenonChatSettings::HideRecordButton.changes(
+	) | rpl::on_next([=] {
+		if (IsRecordType(_state.type)) {
+			finishAnimating();
+		}
+	}, lifetime());
 }
 
 SendButton::~SendButton() = default;
@@ -46,6 +58,8 @@ void SendButton::setState(State state) {
 
 	const auto previousType = _state.type;
 	const auto newType = state.type;
+	const auto skipAnimation = Core::XenonChatSettings::HideRecordButton.value()
+		&& (IsRecordType(previousType) || IsRecordType(newType));
 	const auto voiceRoundTransition = isVoiceRoundTransition(
 		previousType,
 		newType);
@@ -57,7 +71,7 @@ void SendButton::setState(State state) {
 	const auto animate = hasSlowmodeChanged
 		|| (!hasSlowmode && withSameSlowmode != _state);
 
-	if (animate && !voiceRoundTransition) {
+	if (animate && !voiceRoundTransition && !skipAnimation) {
 		const auto composite = !_voiceRoundAnimating
 			&& _stateChangeAnimation.animating();
 		_contentFromPaid = !_starsToSendText.isEmpty()
@@ -118,7 +132,11 @@ void SendButton::setState(State state) {
 		Unexpected("Send button type.");
 	}());
 
-	if (voiceRoundTransition) {
+	if (skipAnimation) {
+		setPointerCursor(_state.type != Type::Slowmode);
+		finishAnimating();
+		return;
+	} else if (voiceRoundTransition) {
 		_voiceRoundAnimating = true;
 
 		const auto toRound = (newType == Type::Round);
@@ -600,7 +618,9 @@ QRect SendButton::sendIconRect() const {
 }
 
 void SendButton::updateSize() {
-	if (_state.type == Type::EditPrice) {
+	if (_state.type == Type::EditPrice
+		|| (IsRecordType(_state.type)
+			&& Core::XenonChatSettings::HideRecordButton.value())) {
 		resize(0, _st.inner.height);
 		return;
 	}

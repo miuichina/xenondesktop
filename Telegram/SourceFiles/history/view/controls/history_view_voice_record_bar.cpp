@@ -3013,6 +3013,12 @@ void VoiceRecordBar::initLevelGeometry() {
 		geometryValue(),
 		static_cast<Ui::RpWidget*>(parentWidget())->geometryValue()
 	) | rpl::on_next([=](QRect send, auto, auto) {
+		if (!send.width()) {
+			send.setWidth(st::historySendSize.width());
+			if (!style::RightToLeft()) {
+				send.translate(-send.width(), 0);
+			}
+		}
 		const auto mapped = Ui::MapFrom(
 			_outerContainer,
 			_send->parentWidget(),
