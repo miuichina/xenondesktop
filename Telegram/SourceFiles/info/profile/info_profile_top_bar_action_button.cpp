@@ -150,7 +150,12 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 	p.setOpacity(progress);
 
 	p.setPen(Qt::NoPen);
-	p.setBrush(_bgColor);
+	const auto mica = !_fgColor
+		&& Ui::ResolveBackgroundBrush(p, st::boxBg, &st::boxBg).style()
+			== Qt::NoBrush;
+	p.setBrush(mica
+		? anim::with_alpha(st::windowBoldFg->c, .08)
+		: _bgColor);
 	{
 		auto hq = PainterHighQualityEnabler(p);
 		p.drawRoundedRect(rect(), st::boxRadius, st::boxRadius);

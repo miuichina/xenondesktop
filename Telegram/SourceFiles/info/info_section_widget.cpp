@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/info_wrap_widget.h"
 #include "main/main_session.h"
 #include "settings/sections/settings_news.h"
+#include "ui/painter.h"
 #include "window/window_adaptive.h"
 #include "window/window_connecting_widget.h"
 #include "window/window_separate_id.h"
@@ -114,7 +115,7 @@ void SectionWidget::showAnimatedHook(
 void SectionWidget::paintEvent(QPaintEvent *e) {
 	Window::SectionWidget::paintEvent(e);
 	if (!animatingShow()) {
-		QPainter(this).fillRect(e->rect(), st::windowBg);
+		Painter(this).fillRect(e->rect(), st::windowBg);
 	}
 }
 

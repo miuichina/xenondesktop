@@ -42,6 +42,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_profile.h"
 
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
+
 namespace Info {
 namespace {
 
@@ -86,7 +90,18 @@ ContentWidget::ContentWidget(
 		: st::defaultScrollArea)) {
 	using namespace rpl::mappers;
 
+#ifdef Q_OS_WIN
+	rpl::combine(
+		_controller->wrapValue(),
+		rpl::single() | rpl::then(Platform::WallpaperBackdropChanges())
+	) | rpl::on_next([this](Wrap wrap, rpl::empty_value) {
+		setAttribute(Qt::WA_OpaquePaintEvent,
+			(wrap == Wrap::Layer) || !Platform::MicaBackdropActive(this));
+		update();
+	}, lifetime());
+#else
 	setAttribute(Qt::WA_OpaquePaintEvent);
+#endif // Q_OS_WIN
 	_controller->wrapValue(
 	) | rpl::on_next([this](Wrap value) {
 		if (value != Wrap::Layer) {

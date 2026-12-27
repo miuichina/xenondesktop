@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/info_controller.h"
 #include "info/info_wrap_widget.h"
 #include "lang/lang_keys.h"
+#include "ui/painter.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -24,6 +25,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+
+#ifdef Q_OS_WIN
+#include "platform/win/main_window_win.h"
+#endif // Q_OS_WIN
 
 #include <QtGui/QPainterPath>
 
@@ -41,7 +46,17 @@ TopBar::TopBar(
 	if (_st.radius) {
 		_roundRect.emplace(_st.radius, _st.bg);
 	}
+#ifdef Q_OS_WIN
+	rpl::single() | rpl::then(
+		Platform::WallpaperBackdropChanges()
+	) | rpl::on_next([this] {
+		setAttribute(Qt::WA_OpaquePaintEvent,
+			!_roundRect && !Platform::MicaBackdropActive(this));
+		update();
+	}, lifetime());
+#else
 	setAttribute(Qt::WA_OpaquePaintEvent, !_roundRect);
+#endif // Q_OS_WIN
 	setSelectedItems(std::move(selectedItems));
 	updateControlsVisibility(anim::type::instant);
 }
@@ -538,7 +553,7 @@ void TopBar::updateStoriesGeometry(int newWidth) {
 }
 
 void TopBar::paintEvent(QPaintEvent *e) {
-	auto p = QPainter(this);
+	auto p = Painter(this);
 
 	if (!_roundRect) {
 		p.fillRect(e->rect(), _st.bg);
