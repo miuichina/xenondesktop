@@ -19,17 +19,17 @@ class SnowDrift;
 void SetupSnowflakes(
 	not_null<RpWidget*> widget,
 	rpl::producer<bool> enabled,
-	Fn<bool()> hasComposer = nullptr);
+	Fn<bool()> canAccumulate = nullptr,
+	Fn<void(SnowDrift&)> targets = nullptr);
 
 class Snowflakes final {
 public:
 	Snowflakes(
 		not_null<RpWidget*> canvas,
 		SnowDrift *drift,
-		Fn<bool()> hasComposer);
+		Fn<bool()> canAccumulate);
 
 	void paint(QPainter &p, const QRectF &rect);
-	void paintBank(QPainter &p);
 	void setBrush(QBrush brush);
 	void setClaude(bool enabled);
 	void setCount(int count);
@@ -55,7 +55,6 @@ private:
 	QImage _sprite;
 	QColor _color;
 	bool _claude = false;
-	bool _windActive = false;
 	std::optional<QPointF> _lastCursor;
 	std::vector<Particle> _particles;
 	crl::time _lastFrame = 0;

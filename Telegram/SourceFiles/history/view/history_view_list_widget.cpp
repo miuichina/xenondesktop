@@ -92,6 +92,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/message_sending_animation_controller.h"
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/effects/reaction_fly_animation.h"
+#include "ui/effects/snow_drift.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/elastic_scroll.h"
@@ -3574,6 +3575,28 @@ void ListWidget::paintBackdrop(Painter &p, QRect clip) {
 		return true;
 	}, clip);
 	paintUserpics(p, context, clip, true);
+}
+
+void ListWidget::collectSnowTargets(
+		Ui::SnowDrift &snow,
+		const Ui::Controls::SwipeContextData &gesture) {
+	if (_resizePending || !isVisible()) {
+		return;
+	}
+	enumerateItems<EnumItemsDirection::TopToBottom>([&](
+			not_null<Element*> view,
+			int top,
+			int bottom) {
+		const auto message = dynamic_cast<HistoryView::Message*>(view.get());
+		if (message && top < bottom) {
+			const auto shift = gesture.visualTranslationFor(
+				view->data()->id.bare);
+			snow.addTarget(
+				message,
+				message->visualBubbleGeometry(shift).translated(x(), y() + top));
+		}
+		return true;
+	});
 }
 
 void ListWidget::paintEvent(QPaintEvent *e) {

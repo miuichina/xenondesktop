@@ -87,6 +87,7 @@ class ChatTheme;
 class ChatStyle;
 class ElasticScroll;
 class PopupMenu;
+class SnowDrift;
 struct ChatPaintContext;
 class PathShiftGradient;
 struct PeerUserpicView;
@@ -264,6 +265,7 @@ public:
 
 	// updates history->scrollTopItem/scrollTopOffset
 	void visibleAreaUpdated(int top, int bottom);
+	void collectSnowTargets(Ui::SnowDrift &snow);
 	void paintBackdrop(Painter &p, QRect clip);
 
 	int historyHeight() const;

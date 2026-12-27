@@ -8,6 +8,7 @@ extern base::options::toggle HideRecordButton;
 extern base::options::toggle HideBlockedMessages;
 extern base::options::toggle HideGreetingStickers;
 extern base::options::toggle SnowAccumulation;
+extern base::options::toggle SnowAboveMessages;
 extern base::options::toggle ClaudeSnow;
 inline constexpr auto kMaxSnowflakes = 200;
 extern base::options::option<int> SnowflakeCount;

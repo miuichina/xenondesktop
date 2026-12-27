@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QRandomGenerator>
 #include <QtGui/QMouseEvent>
+#include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
 #include <QtWidgets/QApplication>
 
@@ -22,8 +23,14 @@ namespace {
 constexpr auto kStep = 3.;
 constexpr auto kDepth = 48.;
 constexpr auto kMaxDepth = 112.;
-constexpr auto kMaxRadius = 21.;
+constexpr auto kMaxRadius = 42.;
 constexpr auto kMinRadius = 5.;
+constexpr auto kGrowth = .092;
+constexpr auto kBreakDistance = 16.;
+constexpr auto kMarkLifetime = 20.;
+constexpr auto kSlideDuration = 1.8;
+constexpr auto kSlideRadius = 20.;
+constexpr auto kMaxMarks = 16;
 constexpr auto kGravity = 920.;
 constexpr auto kMaxStacks = 24;
 constexpr auto kOverhang = 9.;
@@ -40,6 +47,64 @@ constexpr auto kTrackRadius = 17.;
 [[nodiscard]] QPointF Limited(QPointF velocity) {
 	const auto speed = std::hypot(velocity.x(), velocity.y());
 	return (speed > 1100.) ? velocity * (1100. / speed) : velocity;
+}
+
+[[nodiscard]] QPointF EdgeNormal(Qt::Edge edge) {
+	if (edge == Qt::LeftEdge || edge == Qt::RightEdge) {
+		return QPointF((edge == Qt::LeftEdge) ? -1. : 1., 0.);
+	}
+	return QPointF(0., (edge == Qt::TopEdge) ? -1. : 1.);
+}
+
+[[nodiscard]] QPointF Contact(QRectF rect, QPointF normal, double fraction) {
+	const auto half = rect.size() / 2.;
+	const auto length = normal.x() ? half.height() : half.width();
+	const auto tangent = QPointF(std::abs(normal.y()), std::abs(normal.x()));
+	return rect.center()
+		+ QPointF(normal.x() * half.width(), normal.y() * half.height())
+		+ tangent * ((2. * fraction - 1.) * length);
+}
+
+[[nodiscard]] QRectF ImpactRect(
+		QPointF at,
+		QPointF normal,
+		double depth,
+		double span) {
+	const auto size = normal.x() ? QSizeF(depth, span) : QSizeF(span, depth);
+	auto rect = QRectF(QPointF(), size);
+	rect.moveCenter(at + normal * (depth * .5));
+	return rect;
+}
+
+[[nodiscard]] QPainterPath PackedSnow(QPointF normal, double force, double slide) {
+	const auto depth = .84 - .32 * force;
+	const auto span = .31 + .085 * force;
+	const auto tilt = .32 * slide + .26 * (Random() - .5);
+	const auto shoulder = .91 + .08 * (Random() - .5);
+	auto path = QPainterPath(QPointF(0., -1.));
+	path.cubicTo(.48, -1., shoulder - .08, tilt - .64, shoulder, tilt - .29);
+	path.cubicTo(shoulder + .06, tilt - .03, 1., tilt + .18, .9, tilt + .4);
+	path.cubicTo(.76, tilt + .71, .47, 1., 0., 1.);
+	path.closeSubpath();
+	return QTransform(
+		normal.x() * depth,
+		normal.y() * depth,
+		-normal.y() * span,
+		normal.x() * span,
+		0.,
+		0.).map(path);
+}
+
+void PaintSnowSurface(
+		QPainter &p,
+		const QPainterPath &path,
+		QPointF crest,
+		const QBrush &grain) {
+	auto shade = QLinearGradient(crest, QPointF());
+	shade.setColorAt(0., QColor(245, 245, 246));
+	shade.setColorAt(1., QColor(235, 235, 236));
+	p.fillPath(path, shade);
+	p.fillPath(path, grain);
 }
 
 void PaintScarf(QPainter &p, QPointF neck, double radius, double rotation) {
@@ -61,6 +126,37 @@ void PaintScarf(QPainter &p, QPointF neck, double radius, double rotation) {
 
 } // namespace
 
+class SnowDrift::Layer final : public QWidget {
+public:
+	Layer(QWidget *parent, SnowDrift &drift)
+	: QWidget(parent)
+	, _drift(drift) {
+		setAttribute(Qt::WA_TransparentForMouseEvents);
+	}
+
+	void refresh(QRegion area) {
+		update(area | _previous);
+		_previous = std::move(area);
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		if (!_previous.intersects(e->region())) {
+			return;
+		}
+		auto p = QPainter(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.translate(0., height());
+		p.scale(_drift._scale, _drift._scale);
+		_drift.paintSnow(p);
+	}
+
+private:
+	SnowDrift &_drift;
+	QRegion _previous;
+
+};
+
 class SnowDrift::Overhang final : public QWidget {
 public:
 	Overhang(QWidget *parent, SnowDrift &drift)
@@ -73,17 +169,24 @@ protected:
 	void paintEvent(QPaintEvent *e) override {
 		auto p = QPainter(this);
 		p.setRenderHint(QPainter::Antialiasing);
-		p.translate(0., height() - std::ceil(kOverhang * _drift._scale));
 		p.scale(_drift._scale, _drift._scale);
 		_drift.paintOverhang(p);
-		for (const auto &fall : _drift._collapses) {
-			_drift.paintCollapse(p, fall);
-		}
 	}
 
 private:
 	SnowDrift &_drift;
 };
+
+QPointF SnowDrift::Mark::origin() const {
+	const auto normal = EdgeNormal(edge);
+	return visible.center() - normal
+		* .5 * (normal.x() ? visible.width() : visible.height());
+}
+
+QRectF SnowDrift::Mark::bounds() const {
+	return QTransform::fromScale(visible.width(), visible.height())
+		.mapRect(snow.boundingRect()).translated(origin());
+}
 
 QPointF SnowDrift::Stack::center(int level) const {
 	auto result = position;
@@ -97,9 +200,13 @@ double SnowDrift::Stack::radius() const {
 	return radii[0];
 }
 
-SnowDrift::SnowDrift(QWidget *parent, double scale)
+SnowDrift::SnowDrift(
+		QWidget *parent,
+		double scale,
+		Fn<void(SnowDrift&)> targets)
 : QWidget(parent)
-, _scale(scale) {
+, _scale(scale)
+, _collectTargets(std::move(targets)) {
 	setCursor(Qt::OpenHandCursor);
 	auto texture = QImage(64, 64, QImage::Format_ARGB32_Premultiplied);
 	for (auto y = 0; y < texture.height(); ++y) {
@@ -116,12 +223,16 @@ SnowDrift::SnowDrift(QWidget *parent, double scale)
 }
 
 SnowDrift::~SnowDrift() {
+	delete _layer.data();
 	delete _overhang.data();
 }
 
 void SnowDrift::clear() {
 	if (!_depths.empty()) {
 		hide();
+		if (_layer) {
+			_layer->hide();
+		}
 		if (_overhang) {
 			_overhang->hide();
 		}
@@ -129,6 +240,8 @@ void SnowDrift::clear() {
 		stopRolling();
 		_tracking = false;
 		_stacks.clear();
+		_marks.clear();
+		_targets.clear();
 		_collapses.clear();
 		_puffs.clear();
 		_depths.clear();
@@ -244,10 +357,10 @@ void SnowDrift::settle(Collapse &fall, double dt) {
 	}
 }
 
-bool SnowDrift::interacting() const {
-	return _held || _rolling || !_puffs.empty() || !_collapses.empty()
-		|| (_tracking && _cursor.y() > -kDepth - 12.)
-		|| (!_stacks.empty() && _idle < .4);
+bool SnowDrift::hasThrows() const {
+	return std::any_of(_stacks.begin(), _stacks.end(), [](const Stack &s) {
+		return s.thrown;
+	});
 }
 
 bool SnowDrift::landed(QPointF position) {
@@ -256,9 +369,6 @@ bool SnowDrift::landed(QPointF position) {
 		return false;
 	}
 	deposit(point.x(), .85);
-	if (point.y() < -6.) {
-		scatter(point, 3);
-	}
 	return true;
 }
 
@@ -324,10 +434,22 @@ void SnowDrift::advance(double dt, int count) {
 		_tracking = false;
 		setCursor(Qt::OpenHandCursor);
 	}
+	_targets.clear();
+	const auto impacts = !_marks.empty() || hasThrows();
+	if (_collectTargets && (impacts || (!_above && !_stacks.empty()))) {
+		_collectTargets(*this);
+	}
+	if (impacts) {
+		const auto h = parentWidget()->height() / _scale;
+		_targets.push_back({ &_leftWall, QRectF(-1., -h, 1., h) });
+		_targets.push_back({ &_rightWall, QRectF(_width, -h, 1., h) });
+		_targets.push_back({ &_ceiling, QRectF(0., -h - 1., _width, 1.) });
+	}
 	const auto steps = std::max(1, int(std::ceil(dt * 100.)));
 	for (auto i = 0; i != steps; ++i) {
 		simulate(dt / steps);
 	}
+	updateMarks();
 	syncLayer();
 }
 
@@ -338,21 +460,120 @@ void SnowDrift::stopRolling() {
 	}
 	_rolling = nullptr;
 	_collected = 0.;
+	_overroll = 0.;
 	_direction = 0;
+}
+
+void SnowDrift::resumeRolling(QPointF from, QPointF to) {
+	const auto dx = to.x() - from.x();
+	if (!_direction || dx * _direction <= 0.) {
+		return;
+	}
+	auto nearest = 2.;
+	for (auto &stack : _stacks) {
+		const auto r = stack.radius();
+		const auto p = stack.position;
+		if (stack.size != 1 || stack.thrown || r < kMinRadius
+			|| std::abs(p.y() - floor(p.x(), r)) > 3.
+			|| (p.x() - from.x()) * _direction < r * .35) {
+			continue;
+		}
+		const auto contact = p.x() - _direction * (r + 3.);
+		const auto t = std::max(0., (contact - from.x()) / dx);
+		if (t > 1. || t >= nearest
+			|| std::abs(std::lerp(from.y(), to.y(), t) - p.y()) > r * .85 + 2.) {
+			continue;
+		}
+		nearest = t;
+		_rolling = &stack;
+	}
+	if (_rolling) {
+		_rolling->velocity = QPointF();
+		_rolling->growingTo = std::max(_rolling->growingTo, _rolling->radius());
+		_collected = Square(_rolling->growingTo) / kGrowth;
+	}
+}
+
+double SnowDrift::scoop(QPointF from, QPointF to, double radius) {
+	const auto dx = to.x() - from.x();
+	if (std::abs(dx) < .1 || std::max(from.y(), to.y()) + radius < -kMaxDepth) {
+		return 0.;
+	}
+	const auto left = std::min(from.x(), to.x()) - radius;
+	const auto right = std::max(from.x(), to.x()) + radius;
+	const auto first = std::max(0, int(std::ceil(left / kStep)));
+	const auto last = std::min(int(_depths.size()) - 1, int(right / kStep));
+	auto cut = 0.;
+	for (auto i = first; i <= last; ++i) {
+		const auto x = i * kStep;
+		const auto t = std::clamp((x - from.x()) / dx, 0., 1.);
+		const auto center = from + (to - from) * t;
+		const auto gap = Square(radius) - Square(x - center.x());
+		if (gap < 0.) {
+			continue;
+		}
+		const auto half = std::sqrt(gap);
+		if (center.y() > half) {
+			continue;
+		}
+		const auto limit = std::max(.7, -center.y() - half);
+		const auto amount = std::max(0., _depths[i] - limit);
+		_depths[i] -= amount;
+		cut += amount * kStep;
+	}
+	return cut;
+}
+
+void SnowDrift::dragBall(QPointF to) {
+	const auto from = _held->position;
+	_held->position = to;
+	if (_held->size != 1) {
+		return;
+	}
+	const auto radius = _held->radius();
+	const auto cut = scoop(from, to, radius);
+	if (cut <= 0.) {
+		return;
+	}
+	const auto distance = std::abs(to.x() - from.x());
+	if (radius >= kMaxRadius) {
+		_overroll += distance;
+		if (_overroll >= kBreakDistance) {
+			collapse(*_held);
+			_held = nullptr;
+			_tracking = false;
+			setCursor(Qt::OpenHandCursor);
+		}
+		return;
+	}
+	const auto area = Square(std::max(radius, _held->growingTo));
+	_held->growingTo = std::min(kMaxRadius, std::sqrt(
+		area + kGrowth * std::min(cut, distance * 24.)));
 }
 
 void SnowDrift::sweep(QPointF from, QPointF to) {
 	const auto dx = to.x() - from.x();
 	if (std::min(from.y(), to.y()) > kOverhang
-		|| std::max(from.y(), to.y()) < -kMaxDepth - 18.
+		|| std::max(from.y(), to.y()) < -kMaxDepth - kMaxRadius
 		|| std::abs(dx) > 250.) {
 		stopRolling();
 		return;
 	}
 	const auto direction = (dx > 0.) ? 1 : (dx < 0.) ? -1 : _direction;
-	if (direction != _direction && std::abs(dx) > 1.) {
+	if (direction != _direction && (!_direction || std::abs(dx) > 1.)) {
 		stopRolling();
 		_direction = direction;
+	}
+	if (!_rolling) {
+		resumeRolling(from, to);
+	}
+	_rollPoint = to;
+	const auto pushing = _rolling
+		&& std::abs(to.y() - _rolling->position.y()) <= _rolling->radius() + 4.;
+	if (pushing) {
+		const auto lift = std::max(0., _rolling->radius() - kTrackRadius);
+		from.ry() += lift;
+		to.ry() += lift;
 	}
 	const auto reach = kTrackRadius + kMaxDepth;
 	const auto first = int((std::min(from.x(), to.x()) - reach) / kStep);
@@ -371,11 +592,19 @@ void SnowDrift::sweep(QPointF from, QPointF to) {
 		_depths[i] -= amount;
 		cut += amount * kStep;
 	}
-	if (to.y() < -depth(to.x()) - 26. || to.y() > kOverhang) {
+	if (!pushing && (to.y() < -depth(to.x()) - 26. || to.y() > kOverhang)) {
 		stopRolling();
 		return;
 	}
-	if (_direction && std::abs(dx) > .1) {
+	if (dx * _direction > .1) {
+		if (_rolling && _rolling->radius() >= kMaxRadius) {
+			_overroll += std::abs(dx);
+			if (_overroll >= kBreakDistance) {
+				collapse(*_rolling);
+				stopRolling();
+				return;
+			}
+		}
 		_collected += std::min(cut, std::abs(dx) * 24.);
 		_idle = 0.;
 	}
@@ -385,12 +614,17 @@ void SnowDrift::sweep(QPointF from, QPointF to) {
 		_rolling->position = QPointF(to.x(), -depth(to.x()));
 	}
 	if (_rolling) {
-		_rolling->growingTo = std::min(kMaxRadius, std::sqrt(_collected * .092));
-		_rollX = to.x();
+		_rolling->growingTo = std::min(kMaxRadius, std::sqrt(_collected * kGrowth));
 	}
 }
 
 void SnowDrift::simulate(double dt) {
+	for (auto &mark : _marks) {
+		mark.age += dt;
+		if (mark.fallSpeed > 0.) {
+			dropSnow(mark, dt);
+		}
+	}
 	for (auto &fall : _collapses) {
 		settle(fall, dt);
 	}
@@ -422,9 +656,19 @@ void SnowDrift::simulate(double dt) {
 			stack.settling[i] *= std::exp(-16. * dt);
 		}
 		if (&stack == _rolling) {
-			const auto x = _rollX + _direction * (stack.radius() + 3.);
-			const auto target = QPointF(x, floor(_rollX, stack.radius()));
-			stack.position += (target - stack.position) * (1. - std::exp(-65. * dt));
+			const auto x = _rollPoint.x() + _direction * (stack.radius() + 3.);
+			const auto y = std::min(
+				floor(_rollPoint.x(), stack.radius()),
+				_rollPoint.y() + stack.radius() * .6);
+			const auto target = QPointF(x, y);
+			const auto from = stack.position;
+			stack.position += (target - from) * (1. - std::exp(-65. * dt));
+			const auto cut = scoop(from, stack.position, stack.radius());
+			if (cut > 0.) {
+				const auto distance = std::abs(stack.position.x() - from.x());
+				_collected += std::min(cut, distance * 24.);
+				stack.growingTo = std::min(kMaxRadius, std::sqrt(_collected * kGrowth));
+			}
 			if (stack.position.x() < 0. || stack.position.x() > _width) {
 				stopRolling();
 			}
@@ -435,17 +679,23 @@ void SnowDrift::simulate(double dt) {
 		}
 		auto &v = stack.velocity;
 		auto &p = stack.position;
+		const auto previous = p;
 		v.ry() += kGravity * dt;
 		p += v * dt;
+		if (stack.thrown && stick(stack, previous)) {
+			stack.size = 0;
+			continue;
+		}
 		const auto base = floor(p.x(), stack.radius());
 		if (p.x() < 0. || p.x() > _width || p.y() < base) {
 			continue;
 		}
-		if (v.y() > 700.) {
-			shatter(stack);
+		p.setY(base);
+		if (v.y() > 480. || (stack.thrown && v.y() > 170.)) {
+			collapse(stack);
 			continue;
 		}
-		p.setY(base);
+		stack.thrown = false;
 		v.setY((v.y() > 120.) ? -.24 * v.y() : 0.);
 		v.rx() *= std::exp(-6. * dt);
 		if (std::abs(v.x()) < 2.) {
@@ -530,40 +780,208 @@ void SnowDrift::collide(Stack &a, Stack &b) {
 	}
 }
 
+void SnowDrift::addTarget(base::has_weak_ptr *view, QRectF rect) {
+	if (!rect.isEmpty() && rect.intersects(parentWidget()->rect())) {
+		_targets.push_back({
+			view,
+			QRectF(localPoint(rect.topLeft()), rect.size() / _scale),
+		});
+	}
+}
+
+bool SnowDrift::stick(const Stack &stack, QPointF from) {
+	auto hit = (const Target*)nullptr;
+	auto edge = Qt::LeftEdge;
+	auto fraction = 0.;
+	auto earliest = 2.;
+	const auto to = stack.position;
+	const auto r = stack.radius();
+	for (const auto &target : _targets) {
+		const auto &rect = target.rect;
+		const auto test = [&](Qt::Edge side, double before, double after) {
+			if (before < 0. || after >= before || after > r) {
+				return;
+			}
+			const auto t = std::max(0., (before - r) / (before - after));
+			if (t >= earliest) {
+				return;
+			}
+			const auto point = from + (to - from) * t;
+			const auto vertical = (side == Qt::LeftEdge || side == Qt::RightEdge);
+			const auto offset = vertical
+				? (point.y() - rect.top()) / rect.height()
+				: (point.x() - rect.left()) / rect.width();
+			if (offset >= 0. && offset <= 1.) {
+				hit = &target;
+				edge = side;
+				fraction = offset;
+				earliest = t;
+			}
+		};
+		test(Qt::LeftEdge, rect.left() - from.x(), rect.left() - to.x());
+		test(Qt::RightEdge, from.x() - rect.right(), to.x() - rect.right());
+		test(Qt::TopEdge, rect.top() - from.y(), rect.top() - to.y());
+		test(Qt::BottomEdge, from.y() - rect.bottom(), to.y() - rect.bottom());
+	}
+	if (!hit) {
+		return false;
+	}
+	if (_marks.size() == kMaxMarks) {
+		_marks.erase(_marks.begin());
+	}
+	const auto normal = EdgeNormal(edge);
+	const auto tangent = QPointF(-normal.y(), normal.x());
+	const auto at = Contact(hit->rect, normal, fraction);
+	const auto force = std::clamp(
+		-QPointF::dotProduct(stack.velocity, normal) / 950.,
+		0.,
+		1.);
+	const auto slide = std::clamp(
+		QPointF::dotProduct(stack.velocity, tangent) / 1100.,
+		-1.,
+		1.);
+	const auto count = int((.8 + 1.94 * force) * r);
+	for (auto i = 0; i < count && _puffs.size() < 96; ++i) {
+		const auto sign = (Random() < .5) ? 1. : -1.;
+		const auto size = Square(Square(Random()));
+		const auto out = 22. + (104. + 184. * force) * Random();
+		const auto along = sign * (54. + 286. * force * Random()) + slide * 180.;
+		_puffs.push_back({
+			at + normal * (r * .21) + tangent * (r * sign * .78 * Random()),
+			(normal * out + tangent * along) * (1. - .54 * size),
+			.095 + .12 * Random() + .145 * size,
+			.55 + std::min(2., r * .07) * size,
+			true,
+		});
+	}
+	_marks.push_back({
+		.view = hit->view,
+		.edge = edge,
+		.fraction = fraction,
+		.radius = r,
+		.duration = .105 - .05 * force,
+		.snow = PackedSnow(normal, force, slide),
+		.visible = {},
+		.core = {},
+	});
+	return true;
+}
+
+void SnowDrift::dropSnow(Mark &mark, double dt) {
+	mark.visible.translate(0., (mark.fallSpeed + .5 * kGravity * dt) * dt);
+	mark.fallSpeed += kGravity * dt;
+	const auto bounds = mark.bounds();
+	const auto x = std::clamp(bounds.center().x(), 0., _width);
+	if (mark.landing || bounds.bottom() < -depth(x)) {
+		return;
+	}
+	mark.landing = true;
+	const auto radius = std::sqrt(bounds.width() * bounds.height()) * .6;
+	_collapses.push_back({
+		.stack = { .position = QPointF(x, 0.), .velocity = {}, .size = 0 },
+		.height = radius * .8,
+		.width = std::max(3. * kStep, radius * 2.5),
+	});
+}
+
+void SnowDrift::updateMarks() {
+	for (auto &mark : _marks) {
+		if (mark.fallSpeed > 0.) {
+			continue;
+		}
+		mark.visible = mark.core = {};
+		const auto i = std::find_if(
+			_targets.begin(),
+			_targets.end(),
+			[&](const Target &t) { return t.view.get() == mark.view.get(); });
+		if (i == _targets.end()) {
+			continue;
+		}
+		const auto normal = EdgeNormal(mark.edge);
+		const auto length = normal.x() ? i->rect.height() : i->rect.width();
+		const auto margin = std::min({ 6., length * .18, mark.radius * .36 });
+		const auto offset = std::clamp(
+			mark.fraction * length,
+			margin,
+			length - margin);
+		constexpr auto kReach = 1.24;
+		const auto reach = kReach * mark.radius;
+		const auto from = std::max(margin, offset - reach);
+		const auto till = std::min(length - margin, offset + reach);
+		const auto span = (till - from) / (2. * kReach);
+		const auto depth = std::sqrt(span * mark.radius);
+		const auto at = Contact(i->rect, normal, mark.fraction);
+		const auto center = Contact(i->rect, normal, (from + till) / (2. * length));
+		const auto slide = std::clamp(
+			1. - (kMarkLifetime - mark.age) / kSlideDuration,
+			0.,
+			1.);
+		const auto distance = (mark.radius < kSlideRadius || normal.y() < 0.)
+			? 0.
+			: normal.x() ? std::min(mark.radius * .56, 16.) : 3.;
+		const auto slip = distance * Square(slide);
+		const auto t = std::min(1., mark.age / mark.duration);
+		const auto crush = 1. - Square(1. - t);
+		if (t < 1.) {
+			mark.core = ImpactRect(
+				at + (center - at) * t,
+				normal,
+				mark.radius * 2. * (1. - crush),
+				mark.radius * 2. * (1. - t) * (1. + .48 * t));
+		}
+		mark.visible = ImpactRect(
+			center + QPointF(0., slip),
+			normal,
+			1.1 * depth * crush,
+			3. * span * (.46 + .54 * crush));
+		if (mark.age >= kMarkLifetime) {
+			mark.fallSpeed = std::max(1., 2. * distance / kSlideDuration);
+		}
+	}
+	std::erase_if(_marks, [](const Mark &mark) {
+		return (mark.landing && mark.visible.top() >= 0.)
+			|| (!mark.fallSpeed && (!mark.view || mark.age >= kMarkLifetime));
+	});
+}
+
 void SnowDrift::syncOverhang() {
 	const auto scroll = parentWidget();
 	const auto section = scroll->parentWidget();
-	if (!section || _depths.empty()) {
+	if (!section) {
 		return;
 	}
 	if (!_overhang) {
 		_overhang = new Overhang(section, *this);
 	}
-	auto above = 0.;
-	for (const auto &fall : _collapses) {
-		const auto &stack = fall.stack;
-		above = std::max(above, -stack.center(stack.size - 1).y()
-			+ stack.radii[stack.size - 1] + 2. * fall.extra + 4.);
-	}
-	const auto top = int(std::ceil(above * _scale));
 	_overhang->setGeometry(
 		scroll->x(),
-		scroll->y() + scroll->height() - top,
+		scroll->y() + scroll->height(),
 		scroll->width(),
-		top + int(std::ceil(kOverhang * _scale)));
-	if (_overhang->isHidden()) {
-		_overhang->raise();
-		_overhang->show();
-	}
+		int(std::ceil(kOverhang * _scale)));
+	_overhang->raise();
+	_overhang->show();
 	_overhang->update();
 }
 
+void SnowDrift::setAboveMessages(bool above) {
+	_above = above;
+}
+
 void SnowDrift::syncLayer() {
-	syncOverhang();
-	if (_stacks.empty()) {
-		hide();
+	if (_depths.empty()) {
 		return;
 	}
+	syncOverhang();
+	if (!_layer) {
+		_layer = new Layer(parentWidget(), *this);
+	}
+	if (_above) {
+		_layer->raise();
+	} else {
+		_layer->lower();
+	}
+	_layer->setGeometry(parentWidget()->rect());
+	_layer->show();
 	setGeometry(parentWidget()->rect());
 	auto region = QRegion();
 	for (const auto &stack : _stacks) {
@@ -588,6 +1006,38 @@ void SnowDrift::syncLayer() {
 			}
 		}
 	}
+	auto dirty = region;
+	auto above = *std::max_element(_depths.begin(), _depths.end()) + 2.;
+	for (const auto &fall : _collapses) {
+		const auto &stack = fall.stack;
+		if (stack.size) {
+			above = std::max(above, -stack.center(stack.size - 1).y()
+				+ stack.radii[stack.size - 1] + 2. * fall.extra + 4.);
+		}
+	}
+	dirty |= rect().adjusted(0, height() - int(std::ceil(above * _scale)), 0, 0);
+	auto transform = QTransform::fromTranslate(0., height());
+	transform.scale(_scale, _scale);
+	auto particles = QRectF();
+	for (const auto &puff : _puffs) {
+		const auto r = puff.radius * 1.5 + 2.;
+		particles |= QRectF(puff.position - QPointF(r, r), QSizeF(2. * r, 2. * r));
+	}
+	if (!particles.isEmpty()) {
+		dirty |= transform.mapRect(particles).toAlignedRect();
+	}
+	for (const auto &mark : _marks) {
+		if (!mark.visible.isEmpty() || !mark.core.isEmpty()) {
+			dirty |= transform.mapRect(mark.visible | mark.core)
+				.toAlignedRect().adjusted(-1, -1, 1, 1);
+		}
+	}
+	_layer->refresh(std::move(dirty));
+	if (!_above && !_held) {
+		for (const auto &target : _targets) {
+			region -= transform.mapRect(target.rect).toAlignedRect();
+		}
+	}
 	if (region.isEmpty()) {
 		hide();
 		return;
@@ -599,7 +1049,6 @@ void SnowDrift::syncLayer() {
 		raise();
 		show();
 	}
-	update();
 }
 
 void SnowDrift::mousePressEvent(QMouseEvent *e) {
@@ -615,6 +1064,7 @@ void SnowDrift::mousePressEvent(QMouseEvent *e) {
 				continue;
 			}
 			_held = &stack;
+			_held->thrown = false;
 			_pickedLevel = i;
 			_offset = delta;
 			_held->velocity = QPointF();
@@ -657,7 +1107,7 @@ void SnowDrift::mouseMoveEvent(QMouseEvent *e) {
 	const auto elapsed = std::clamp(_motion.restart(), 4LL, 100LL);
 	const auto speed = Limited((point - _cursor) * (1000. / elapsed));
 	_held->velocity = _held->velocity * .55 + speed * .45;
-	_held->position = point + _offset;
+	dragBall(point + _offset);
 	_cursor = point;
 	syncLayer();
 }
@@ -669,6 +1119,8 @@ void SnowDrift::mouseReleaseEvent(QMouseEvent *e) {
 	if (_motion.elapsed() > 75) {
 		_held->velocity = QPointF();
 	}
+	_held->thrown = (_held->size == 1)
+		&& std::hypot(_held->velocity.x(), _held->velocity.y()) >= 170.;
 	_held = nullptr;
 	_idle = 0.;
 	_tracking = false;
@@ -701,27 +1153,8 @@ QPainterPath SnowDrift::bankPath(bool overhang) const {
 	return path;
 }
 
-QRect SnowDrift::paintBank(QPainter &p) {
-	if (_depths.empty()) {
-		return {};
-	}
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing);
-	p.translate(0., parentWidget()->height());
-	p.scale(_scale, _scale);
-	const auto path = bankPath(false);
-	auto shade = QLinearGradient(0., -kDepth, 0., 0.);
-	shade.setColorAt(0., QColor(245, 245, 246));
-	shade.setColorAt(1., QColor(235, 235, 236));
-	p.fillPath(path, shade);
-	p.fillPath(path, _grain);
-	p.restore();
-	const auto height = int(std::ceil((4. - path.controlPointRect().top()) * _scale));
-	return QRect(
-		0,
-		parentWidget()->height() - height,
-		parentWidget()->width(),
-		height);
+void SnowDrift::paintBank(QPainter &p) const {
+	PaintSnowSurface(p, bankPath(false), QPointF(0., -kDepth), _grain);
 }
 
 void SnowDrift::paintOverhang(QPainter &p) const {
@@ -730,29 +1163,64 @@ void SnowDrift::paintOverhang(QPainter &p) const {
 	p.fillPath(path, _grain);
 }
 
-QRect SnowDrift::paintPuffs(QPainter &p) {
-	if (_puffs.empty()) {
-		return {};
-	}
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing);
-	p.translate(0., parentWidget()->height());
-	p.scale(_scale, _scale);
+void SnowDrift::paintPuffs(QPainter &p) const {
 	p.setPen(Qt::NoPen);
-	auto bounds = QRectF();
 	for (const auto &puff : _puffs) {
 		const auto r = puff.radius * std::min(1., 6. * puff.life);
-		p.setBrush(QColor(249, 251, 253, int(520. * puff.life)));
-		p.drawEllipse(puff.position, r, r);
-		bounds |= QRectF(puff.position - QPointF(r, r), QSizeF(2. * r, 2. * r));
+		if (puff.fragment && r > 1.) {
+			const auto alpha = int(255. * std::min(1., 5. * puff.life));
+			p.setBrush(QColor(206, 218, 228, alpha));
+			p.drawEllipse(puff.position, r, r * .8);
+			p.setBrush(QColor(248, 250, 253, alpha));
+			p.drawEllipse(puff.position - QPointF(.28, .4) * r, .8 * r, .66 * r);
+			p.drawEllipse(puff.position + QPointF(.6, 0.) * r, .5 * r, .5 * r);
+		} else {
+			const auto fade = puff.fragment ? 1050. : 520.;
+			p.setBrush(QColor(249, 251, 253, std::min(255, int(fade * puff.life))));
+			p.drawEllipse(puff.position, r, r);
+		}
 	}
-	const auto area = p.worldTransform().mapRect(bounds).toAlignedRect();
+}
+
+void SnowDrift::paintMarks(QPainter &p) const {
+	if (_marks.empty()) {
+		return;
+	}
+	p.save();
+	for (const auto &mark : _marks) {
+		if (!mark.core.isEmpty()) {
+			const auto r = mark.radius;
+			auto gradient = QRadialGradient(
+				mark.core.center() - QPointF(.23, .36) * r,
+				1.35 * r);
+			gradient.setColorAt(0., QColor(255, 255, 255));
+			gradient.setColorAt(1., QColor(217, 224, 232));
+			p.setPen(Qt::NoPen);
+			p.setBrush(gradient);
+			p.drawEllipse(mark.core);
+			p.setBrush(_grain);
+			p.drawEllipse(mark.core);
+		}
+		if (!mark.visible.isEmpty()) {
+			const auto normal = EdgeNormal(mark.edge);
+			const auto width = mark.visible.width();
+			const auto height = mark.visible.height();
+			const auto extent = normal * (normal.x() ? width : height);
+			const auto path = QTransform::fromScale(width, height).map(mark.snow);
+			p.save();
+			p.translate(mark.origin());
+			PaintSnowSurface(p, path, extent * .65, _grain);
+			p.restore();
+		}
+	}
 	p.restore();
-	return area + QMargins(2, 2, 2, 2);
 }
 
 void SnowDrift::paintCollapse(QPainter &p, const Collapse &fall) const {
 	const auto &stack = fall.stack;
+	if (!stack.size) {
+		return;
+	}
 	const auto head = stack.center(stack.size - 1);
 	const auto radius = stack.radii[stack.size - 1];
 	const auto t = std::min(1., fall.age / .14);
@@ -771,6 +1239,9 @@ void SnowDrift::paintCollapse(QPainter &p, const Collapse &fall) const {
 			p.setBrush(_grain);
 			p.drawEllipse(at, r * (1. + t * .3), r * squeeze);
 		}
+	}
+	if (stack.size == 1) {
+		return;
 	}
 	const auto progress = std::min(fall.age / .23, 1.);
 	const auto down = (stack.position.y() - head.y() + stack.radius())
@@ -791,11 +1262,16 @@ void SnowDrift::paintCollapse(QPainter &p, const Collapse &fall) const {
 	p.restore();
 }
 
-void SnowDrift::paintEvent(QPaintEvent *e) {
-	auto p = QPainter(this);
-	p.setRenderHint(QPainter::Antialiasing);
-	p.translate(0., height());
-	p.scale(_scale, _scale);
+void SnowDrift::paintSnow(QPainter &p) const {
+	if (_depths.empty()) {
+		return;
+	}
+	paintMarks(p);
+	paintBank(p);
+	paintPuffs(p);
+	for (const auto &fall : _collapses) {
+		paintCollapse(p, fall);
+	}
 	for (const auto &stack : _stacks) {
 		if (&stack != _held) {
 			paintStack(p, stack);

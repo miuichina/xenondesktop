@@ -277,6 +277,7 @@ public:
 	bool hasOutLayout() const override;
 	bool drawBubble() const override;
 	bool hasBubble() const override;
+	[[nodiscard]] QRectF visualBubbleGeometry(int gestureShift) const;
 	TopicButton *displayedTopicButton() const override;
 	bool unwrapped() const override;
 	int minWidthForMedia() const override;
@@ -470,6 +471,7 @@ private:
 	-> Iv::Markdown::MarkdownArticleBubbleEdges;
 	[[nodiscard]] bool richPageInfoRow() const;
 	QRect countGeometry() const override;
+	[[nodiscard]] QRect withoutOutsideControls(QRect geometry) const;
 	[[nodiscard]] Ui::BubbleRounding countMessageRounding() const;
 	[[nodiscard]] Ui::BubbleRounding countBubbleRounding(
 		Ui::BubbleRounding messageRounding) const;

@@ -48,6 +48,7 @@ class Show;
 class PopupMenu;
 class ChatTheme;
 class ElasticScroll;
+class SnowDrift;
 struct ChatPaintContext;
 struct ChatPaintContextArgs;
 enum class TouchScrollState;
@@ -475,6 +476,9 @@ public:
 	[[nodiscard]] bool showCopyRestrictionForSelected();
 	[[nodiscard]] bool hasSelectRestriction() const;
 	[[nodiscard]] Element *lookupItemByY(int y) const;
+	void collectSnowTargets(
+		Ui::SnowDrift &snow,
+		const Ui::Controls::SwipeContextData &gesture);
 	[[nodiscard]] not_null<HistoryItem*> lookupItemByPoint(
 		QPoint point,
 		not_null<Element*> view) const;

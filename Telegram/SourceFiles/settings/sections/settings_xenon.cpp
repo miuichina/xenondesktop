@@ -303,6 +303,11 @@ const auto kMeta = BuildHelper({
 			Core::XenonChatSettings::SnowAccumulation,
 			{ u"snowman"_q, u"snowballs"_q, u"winter"_q });
 		addChatToggle(
+			u"xenon/snow_above_messages"_q,
+			u"Snow above messages"_q,
+			Core::XenonChatSettings::SnowAboveMessages,
+			{ u"snowman"_q, u"snowballs"_q, u"accumulation"_q });
+		addChatToggle(
 			u"xenon/claude_snow"_q,
 			u"Claude snow"_q,
 			Core::XenonChatSettings::ClaudeSnow,

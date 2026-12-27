@@ -119,7 +119,8 @@ struct Wind {
 void SetupSnowflakes(
 		not_null<RpWidget*> widget,
 		rpl::producer<bool> enabled,
-		Fn<bool()> hasComposer) {
+		Fn<bool()> canAccumulate,
+		Fn<void(SnowDrift&)> targets) {
 	const auto active = widget->lifetime().make_state<rpl::lifetime>();
 	rpl::combine(
 		std::move(enabled),
@@ -135,13 +136,24 @@ void SetupSnowflakes(
 		if (!show) {
 			return;
 		}
-		const auto drift = hasComposer
-			? active->make_state<SnowDrift>(widget, style::ConvertScaleExact(1.))
+		const auto drift = canAccumulate
+			? active->make_state<SnowDrift>(
+				widget,
+				style::ConvertScaleExact(1.),
+				targets)
 			: nullptr;
 		const auto snow = active->make_state<Snowflakes>(
 			widget,
 			drift,
-			hasComposer);
+			canAccumulate);
+		if (drift) {
+			rpl::single() | rpl::then(
+				Core::XenonChatSettings::SnowAboveMessages.changes()
+			) | rpl::on_next([=] {
+				drift->setAboveMessages(
+					Core::XenonChatSettings::SnowAboveMessages.value());
+			}, *active);
+		}
 		rpl::single() | rpl::then(
 			Core::XenonChatSettings::ClaudeSnow.changes()
 		) | rpl::on_next([=] {
@@ -161,9 +173,6 @@ void SetupSnowflakes(
 		}, *active);
 		widget->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(widget);
-			if (drift) {
-				snow->paintBank(p);
-			}
 			snow->paint(p, widget->rect());
 		}, *active);
 	}, widget->lifetime());
@@ -172,26 +181,25 @@ void SetupSnowflakes(
 Snowflakes::Snowflakes(
 		not_null<RpWidget*> canvas,
 		SnowDrift *drift,
-		Fn<bool()> hasComposer)
+		Fn<bool()> canAccumulate)
 : _canvas(canvas)
 , _drift(drift)
 , _animation([=, this](crl::time now) {
 	const auto dt = now - _lastFrame;
-	const auto accumulating = _drift
-		&& Core::XenonChatSettings::SnowAccumulation.value();
-	const auto smooth = _windActive || (accumulating && _drift->interacting());
-	if (!_regionToUpdate.isEmpty() && dt >= (smooth ? 15 : 33)) {
-		if (_drift) {
-			if (accumulating && hasComposer()) {
-				_drift->advance(std::min(dt, crl::time(100)) / 1000.,
-					int(_particles.size()));
-			} else {
-				_drift->clear();
-			}
-		}
-		_lastFrame = now;
-		_canvas->update(base::take(_regionToUpdate));
+	if (_regionToUpdate.isEmpty() || dt <= 0) {
+		return;
 	}
+	if (_drift) {
+		if (Core::XenonChatSettings::SnowAccumulation.value() && canAccumulate()) {
+			_drift->advance(
+				std::min(dt, crl::time(100)) / 1000.,
+				int(_particles.size()));
+		} else {
+			_drift->clear();
+		}
+	}
+	_lastFrame = now;
+	_canvas->update(base::take(_regionToUpdate));
 }) {
 	if (!anim::Disabled()) {
 		_animation.start();
@@ -204,7 +212,6 @@ void Snowflakes::setClaude(bool enabled) {
 	}
 	_claude = enabled;
 	_lastCursor.reset();
-	_windActive = false;
 	const auto count = int(_particles.size());
 	_particles.clear();
 	setCount(count);
@@ -270,7 +277,6 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 	const auto wind = _claude ? CursorWind(_canvas, _lastCursor, scale) : Wind();
 	const auto elapsed = dt / .34;
 	const auto decay = std::exp(-elapsed);
-	_windActive = false;
 	for (auto &particle : _particles) {
 		auto target = QRectF();
 		auto angle = 0.;
@@ -284,10 +290,6 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 			}
 			particle.velocity = (particle.velocity + particle.gust * elapsed) * decay;
 			particle.gust *= decay;
-			if (particle.velocity.manhattanLength()
-					+ particle.gust.manhattanLength() > 2. * scale) {
-				_windActive = true;
-			}
 			angle = particle.phase + (now - particle.birthTime) / 1250.;
 			const auto drift = particle.travel.x()
 				+ 5.6 * std::cos(angle) + 3.04 * std::cos(1.9 * angle);
@@ -340,13 +342,6 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 		}
 	}
 	p.setOpacity(opacity);
-	if (_drift) {
-		_regionToUpdate |= _drift->paintPuffs(p);
-	}
-}
-
-void Snowflakes::paintBank(QPainter &p) {
-	_regionToUpdate |= _drift->paintBank(p);
 }
 
 void Snowflakes::setBrush(QBrush brush) {

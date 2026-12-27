@@ -433,7 +433,12 @@ HistoryWidget::HistoryWidget(
 	Ui::SetupSnowflakes(
 		_scroll.data(),
 		Core::XenonChatSettings::SnowInChatsValue(),
-		[=] { return _field && _field->isVisible() && !isSearching(); });
+		[this] { return _field && _field->isVisible() && !isSearching(); },
+		[this](Ui::SnowDrift &snow) {
+			if (_list) {
+				_list->collectSnowTargets(snow);
+			}
+		});
 	_scroll->lockWheelDirection();
 	const auto crossAxis = [=](QPoint delta, Qt::ScrollPhase phase) {
 		return _list && _list->consumeScrollAction(delta, phase);

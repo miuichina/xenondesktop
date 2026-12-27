@@ -544,6 +544,15 @@ struct BadgePillGeometry {
 	};
 }
 
+[[nodiscard]] double SelectionTranslation(
+		not_null<const Element*> view,
+		QRect geometry,
+		double progress) {
+	return (progress > 0.)
+		? progress * Element::AdditionalSpaceForSelectionCheckbox(view, geometry)
+		: 0.;
+}
+
 } // namespace
 
 const char kOptionUnlimitedMessageWidth[]
@@ -1837,6 +1846,32 @@ int Message::marginBottom() const {
 	return result;
 }
 
+QRect Message::withoutOutsideControls(QRect geometry) const {
+	if (_reactions && !embedReactionsInBubble()) {
+		geometry.setBottom(geometry.bottom()
+			- st::mediaInBubbleSkip - _reactions->height());
+	}
+	if (const auto keyboard = inlineReplyKeyboard()) {
+		geometry.setBottom(geometry.bottom()
+			- st::msgBotKbButton.margin - keyboard->naturalHeight());
+	}
+	return geometry;
+}
+
+QRectF Message::visualBubbleGeometry(int gestureShift) const {
+	if (isHidden() || IsHiddenByBlock(this) || !hasBubble()) {
+		return {};
+	}
+	const auto geometry = countGeometry();
+	const auto shift = SelectionTranslation(
+		this,
+		geometry,
+		delegate()->elementInSelectionMode(this).progress);
+	return QRectF(withoutOutsideControls(geometry)).translated(
+		gestureShift + shift,
+		0.);
+}
+
 void Message::draw(QPainter &p, PaintContext context) const {
 	if (IsHiddenByBlock(this)) {
 		return;
@@ -1855,10 +1890,10 @@ void Message::draw(QPainter &p, PaintContext context) const {
 		p.translate(gestureShift, 0);
 	}
 	const auto selectionModeResult = delegate()->elementInSelectionMode(this);
-	const auto selectionTranslation = (selectionModeResult.progress > 0)
-		? (selectionModeResult.progress
-			* AdditionalSpaceForSelectionCheckbox(this, g))
-		: 0;
+	const auto selectionTranslation = SelectionTranslation(
+		this,
+		g,
+		selectionModeResult.progress);
 	if (selectionTranslation) {
 		p.translate(selectionTranslation, 0);
 	}
@@ -1908,16 +1943,8 @@ void Message::draw(QPainter &p, PaintContext context) const {
 
 	// We need to count geometry without keyboard and reactions
 	// for bubble selection intervals counting below.
-	auto gForIntervals = g;
-	if (_reactions && !reactionsInBubble) {
-		const auto reactionsHeight = st::mediaInBubbleSkip + _reactions->height();
-		gForIntervals.setHeight(gForIntervals.height() - reactionsHeight);
-	}
+	const auto gForIntervals = withoutOutsideControls(g);
 	const auto keyboard = inlineReplyKeyboard();
-	if (keyboard) {
-		const auto keyboardHeight = st::msgBotKbButton.margin + keyboard->naturalHeight();
-		gForIntervals.setHeight(gForIntervals.height() - keyboardHeight);
-	}
 
 	auto mediaSelectionIntervals = (!context.selected() && mediaDisplayed)
 		? media->getBubbleSelectionIntervals(context.selection)
