@@ -76,6 +76,13 @@ jobs:
       - name: Set up Docker Buildx
         if: steps.image.outputs.restored != 'true'
         uses: docker/setup-buildx-action@v4
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+          driver-opts: |
+            cpu-period=100000
+            cpu-quota=350000
 
       - name: Build dependency image
         if: steps.image.outputs.restored != 'true'
