@@ -433,7 +433,13 @@ HistoryWidget::HistoryWidget(
 	Ui::SetupSnowflakes(
 		_scroll.data(),
 		Core::XenonChatSettings::SnowInChatsValue(),
-		[this] { return _field && _field->isVisible() && !isSearching(); },
+		[this] {
+			return _list
+				&& !isSearching()
+				&& !isChoosingTheme()
+				&& !isReportMessages()
+				&& _scroll->y() + _scroll->height() < height();
+		},
 		[this](Ui::SnowDrift &snow) {
 			if (_list) {
 				_list->collectSnowTargets(snow);

@@ -575,7 +575,13 @@ ChatWidget::ChatWidget(
 	Ui::SetupSnowflakes(
 		_scroll.get(),
 		Core::XenonChatSettings::SnowInChatsValue(),
-		[this] { return _composeControls && _composeControls->fieldForMention(); },
+		[this] {
+			return _inner
+				&& !(_composeSearch && !_sublist)
+				&& !isChoosingTheme()
+				&& !(_chooseForReport && _chooseForReport->active)
+				&& _scroll->y() + _scroll->height() < height();
+		},
 		[this](Ui::SnowDrift &snow) {
 			if (_inner) {
 				_inner->collectSnowTargets(snow, _gestureHorizontal);

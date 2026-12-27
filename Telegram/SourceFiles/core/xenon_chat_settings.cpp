@@ -17,7 +17,6 @@ base::options::toggle HideGreetingStickers({
 });
 base::options::toggle SnowAccumulation({
 	.id = "xenon-snow-accumulation",
-	.defaultValue = true,
 });
 base::options::toggle SnowAboveMessages({
 	.id = "xenon-snow-above-messages",
