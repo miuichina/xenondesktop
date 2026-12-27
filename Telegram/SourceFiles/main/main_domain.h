@@ -36,8 +36,7 @@ public:
 		std::unique_ptr<Account> account;
 	};
 
-	static constexpr auto kMaxAccounts = 3;
-	static constexpr auto kPremiumMaxAccounts = 6;
+	static constexpr auto kMaxAccounts = 6;
 
 	explicit Domain(const QString &dataName);
 	~Domain();
@@ -64,9 +63,6 @@ public:
 
 	void resetWithForgottenPasscode();
 	void finish();
-
-	[[nodiscard]] int maxAccounts() const;
-	[[nodiscard]] rpl::producer<int> maxAccountsChanges() const;
 
 	[[nodiscard]] Storage::Domain &local() const {
 		return *_local;
@@ -95,6 +91,7 @@ public:
 	[[nodiscard]] rpl::producer<> unreadBadgeChanges() const;
 	void notifyUnreadBadgeChanged();
 
+	[[nodiscard]] bool canAddAccount() const;
 	[[nodiscard]] not_null<Main::Account*> add(MTP::Environment environment);
 	void maybeActivate(not_null<Main::Account*> account);
 	void activate(not_null<Main::Account*> account);
@@ -160,8 +157,6 @@ private:
 	bool _unreadBadgeMuted = true;
 	bool _unreadBadgeUpdateScheduled = false;
 	bool _passcodeDeriving = false;
-
-	rpl::variable<int> _lastMaxAccounts;
 
 	rpl::lifetime _activeLifetime;
 	rpl::lifetime _lifetime;

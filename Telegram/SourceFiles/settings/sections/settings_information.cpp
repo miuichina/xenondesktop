@@ -18,7 +18,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "boxes/peers/edit_peer_color_box.h"
 #include "boxes/add_contact_box.h"
-#include "boxes/premium_limits_box.h"
 #include "boxes/username_box.h"
 #include "chat_helpers/emoji_suggestions_widget.h"
 #include "core/application.h"
@@ -245,13 +244,13 @@ public:
 
 private:
 	void setup();
-
+	void setupReorder();
 	[[nodiscard]] not_null<Ui::SlideWrap<Ui::SettingsButton>*> setupAdd();
 	void rebuild();
 
 	const not_null<Window::SessionController*> _controller;
 	const not_null<Ui::VerticalLayout*> _outer;
-	int _outerIndex = 0;
+	const not_null<Ui::VerticalLayout*> _inner;
 
 	Ui::SlideWrap<Ui::SettingsButton> *_addAccount = nullptr;
 	base::flat_map<
@@ -259,7 +258,7 @@ private:
 		base::unique_qptr<Ui::SettingsButton>> _watched;
 
 	base::unique_qptr<Ui::PopupMenu> _contextMenu;
-	std::unique_ptr<Ui::VerticalLayoutReorder> _reorder;
+	Ui::VerticalLayoutReorder _reorder;
 	int _reordering = 0;
 
 	rpl::event_stream<> _closeRequests;
@@ -871,8 +870,7 @@ void SetupAccountsWrap(
 		QWidget *parent,
 		not_null<Window::SessionController*> window,
 		not_null<::Main::Account*> account,
-		Fn<void(Qt::KeyboardModifiers)> callback,
-		bool locked) {
+		Fn<void(Qt::KeyboardModifiers)> callback) {
 	const auto active = (account == &window->session().account());
 	const auto session = &account->session();
 	const auto user = session->user();
@@ -991,17 +989,15 @@ void SetupAccountsWrap(
 				Info::Profile::PhoneValue(session->user()));
 		}, &st::menuIconCopy);
 
-		if (!locked) {
-			if (!isActive) {
-				addAction(tr::lng_menu_activate(tr::now), [=] {
-					callback({});
-				}, &st::menuIconProfile);
-			}
-			MarkAsReadMenu::AddAllChatsAction(
-				session,
-				window->uiShow(),
-				addAction);
+		if (!isActive) {
+			addAction(tr::lng_menu_activate(tr::now), [=] {
+				callback({});
+			}, &st::menuIconProfile);
 		}
+		MarkAsReadMenu::AddAllChatsAction(
+			session,
+			window->uiShow(),
+			addAction);
 
 		if (!isActive) {
 			auto logoutCallback = crl::guard(session, [=] {
@@ -1024,7 +1020,8 @@ AccountsList::AccountsList(
 	not_null<Window::SessionController*> controller)
 : _controller(controller)
 , _outer(container)
-, _outerIndex(container->count()) {
+, _inner(container->add(object_ptr<Ui::VerticalLayout>(container.get())))
+, _reorder(_inner) {
 	setup();
 }
 
@@ -1037,6 +1034,7 @@ Ui::RpWidget *AccountsList::addAccountButton() const {
 }
 
 void AccountsList::setup() {
+	setupReorder();
 	_addAccount = setupAdd();
 
 	rpl::single(rpl::empty) | rpl::then(
@@ -1068,16 +1066,7 @@ void AccountsList::setup() {
 		}
 		rebuild();
 	}, _outer->lifetime());
-
-	Core::App().domain().maxAccountsChanges(
-	) | rpl::on_next([=] {
-		for (auto i = _watched.begin(); i != _watched.end(); i++) {
-			i->second = nullptr;
-		}
-		rebuild();
-	}, _outer->lifetime());
 }
-
 
 not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 	const auto result = _outer->add(
@@ -1099,18 +1088,7 @@ not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 		auto &domain = _controller->session().domain();
 		domain.removeRedundantAccounts();
 
-		auto found = false;
-		for (const auto &[index, account] : domain.accounts()) {
-			const auto raw = account.get();
-			if (!raw->sessionExists()
-				&& raw->mtp().environment() == environment) {
-				found = true;
-			}
-		}
-		if (!found && domain.accounts().size() >= domain.maxAccounts()) {
-			_controller->show(
-				Box(AccountsLimitBox, &_controller->session()));
-		} else if (newWindow) {
+		if (newWindow) {
 			domain.addActivated(environment, true);
 		} else {
 			_controller->window().preventOrInvoke([=] {
@@ -1151,13 +1129,9 @@ not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 	return result;
 }
 
-void AccountsList::rebuild() {
-	const auto inner = _outer->insert(
-		_outerIndex,
-		object_ptr<Ui::VerticalLayout>(_outer.get()));
-
-	_reorder = std::make_unique<Ui::VerticalLayoutReorder>(inner);
-	_reorder->updates(
+void AccountsList::setupReorder() {
+	const auto inner = _inner.get();
+	_reorder.updates(
 	) | rpl::on_next([=](Ui::VerticalLayoutReorder::Single data) {
 		using State = Ui::VerticalLayoutReorder::State;
 		if (data.state == State::Started) {
@@ -1181,9 +1155,14 @@ void AccountsList::rebuild() {
 			}
 		}
 	}, inner->lifetime());
+}
 
-	const auto premiumLimit = _controller->session().domain().maxAccounts();
-	const auto list = _controller->session().domain().orderedAccounts();
+void AccountsList::rebuild() {
+	_reorder.cancel();
+
+	const auto inner = _inner.get();
+	const auto &domain = _controller->session().domain();
+	const auto list = domain.orderedAccounts();
 	for (const auto &account : list) {
 		auto i = _watched.find(account);
 		Assert(i != _watched.end());
@@ -1192,7 +1171,6 @@ void AccountsList::rebuild() {
 		if (!account->sessionExists() || list.size() == 1) {
 			button = nullptr;
 		} else if (!button) {
-			const auto nextIsLocked = (inner->count() >= premiumLimit);
 			auto callback = [=](Qt::KeyboardModifiers modifiers) {
 				if (_reordering) {
 					return;
@@ -1204,7 +1182,7 @@ void AccountsList::rebuild() {
 				const auto newWindow = (modifiers & Qt::ControlModifier);
 				auto activate = [=, guard = _accountSwitchGuard.make_guard()]{
 					if (guard) {
-						_reorder->finishReordering();
+						_reorder.finishReordering();
 						if (newWindow) {
 							_closeRequests.fire({});
 							Core::App().ensureSeparateWindowFor(account);
@@ -1227,23 +1205,13 @@ void AccountsList::rebuild() {
 				inner,
 				_controller,
 				account,
-				std::move(callback),
-				nextIsLocked)));
+				std::move(callback))));
 		}
 	}
 	inner->resizeToWidth(_outer->width());
 
-	const auto count = int(list.size());
-
-	_reorder->addPinnedInterval(
-		premiumLimit,
-		std::max(1, count - premiumLimit));
-
-	_addAccount->toggle(
-		(count < ::Main::Domain::kPremiumMaxAccounts),
-		anim::type::instant);
-
-	_reorder->start();
+	_addAccount->toggle(domain.canAddAccount(), anim::type::instant);
+	_reorder.start();
 }
 
 void BuildInformationSection(SectionBuilder &builder) {

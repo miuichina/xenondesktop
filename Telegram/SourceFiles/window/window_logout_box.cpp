@@ -98,14 +98,14 @@ void ShowLogoutOptions(
 			}));
 		};
 		const auto &domain = session->domain();
-		if (domain.accounts().size() < domain.maxAccounts()) {
+		if (domain.canAddAccount()) {
 			addRow(
 				tr::lng_menu_add_account(),
 				tr::lng_logout_add_account_about(),
 				st::logoutIconAddAccount,
 				[=] {
 					auto &domain = session->domain();
-					if (domain.accounts().size() < domain.maxAccounts()) {
+					if (domain.canAddAccount()) {
 						Core::App().setActivePrimaryWindow(window);
 						domain.addActivated(MTP::Environment{});
 					}

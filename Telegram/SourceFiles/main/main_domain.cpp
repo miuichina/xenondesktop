@@ -12,7 +12,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/crash_reports.h"
 #include "core/shortcuts.h"
 #include "data/data_changes.h"
-#include "data/data_peer_values.h" // Data::AmPremiumValue.
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "export/export_settings.h"
@@ -342,9 +341,13 @@ void Domain::scheduleUpdateUnreadBadge() {
 	}));
 }
 
+bool Domain::canAddAccount() const {
+	return _accounts.size() < kMaxAccounts;
+}
+
 not_null<Main::Account*> Domain::add(MTP::Environment environment) {
 	Expects(started());
-	Expects(_accounts.size() < kPremiumMaxAccounts);
+	Expects(canAddAccount());
 
 	static const auto cloneConfig = [](const MTP::Config &config) {
 		return std::make_unique<MTP::Config>(config);
@@ -401,7 +404,7 @@ void Domain::addActivated(MTP::Environment environment, bool newWindow) {
 			activate(account);
 		}
 	};
-	if (accounts().size() < maxAccounts()) {
+	if (canAddAccount()) {
 		added(add(environment));
 	} else {
 		for (auto &[index, account] : accounts()) {
@@ -422,12 +425,6 @@ void Domain::watchSession(not_null<Account*> account) {
 		session->data().unreadBadgeChanges(
 		) | rpl::on_next([=] {
 			scheduleUpdateUnreadBadge();
-		}, session->lifetime());
-
-		Data::AmPremiumValue(
-			session
-		) | rpl::on_next([=] {
-			_lastMaxAccounts = maxAccounts();
 		}, session->lifetime());
 	}, account->lifetime());
 
@@ -629,20 +626,6 @@ void Domain::scheduleWriteAccounts() {
 		_writeAccountsScheduled = false;
 		_local->writeAccounts();
 	});
-}
-
-int Domain::maxAccounts() const {
-	const auto premiumCount = ranges::count_if(accounts(), [](
-			const Main::Domain::AccountWithIndex &d) {
-		return d.account->sessionExists()
-			&& (d.account->session().premium()
-				|| d.account->session().isTestMode());
-	});
-	return std::min(int(premiumCount) + kMaxAccounts, kPremiumMaxAccounts);
-}
-
-rpl::producer<int> Domain::maxAccountsChanges() const {
-	return _lastMaxAccounts.changes();
 }
 
 } // namespace Main
