@@ -691,6 +691,8 @@ PRIVATE
     ui/effects/skeleton_glare.h
     ui/effects/shake_animation.cpp
     ui/effects/shake_animation.h
+    ui/effects/snow_drift.cpp
+    ui/effects/snow_drift.h
     ui/effects/snowflakes.cpp
     ui/effects/snowflakes.h
     ui/effects/star_burst.cpp

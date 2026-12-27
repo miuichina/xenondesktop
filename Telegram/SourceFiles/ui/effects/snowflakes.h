@@ -12,16 +12,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 
 class RpWidget;
+class SnowDrift;
 
 void SetupSnowflakes(
 	not_null<RpWidget*> widget,
-	rpl::producer<bool> enabled);
+	rpl::producer<bool> enabled,
+	Fn<bool()> hasComposer = nullptr);
 
 class Snowflakes final {
 public:
-	Snowflakes(Fn<void(const QRegion &region)> updateCallback);
+	Snowflakes(
+		not_null<RpWidget*> canvas,
+		SnowDrift *drift,
+		Fn<bool()> hasComposer);
 
 	void paint(QPainter &p, const QRectF &rect);
+	void paintBank(QPainter &p);
 	void setBrush(QBrush brush);
 	void setCount(int count);
 
@@ -32,14 +38,17 @@ private:
 		float64 scale = 0.;
 		QPointF origin;
 		QPointF travel;
+		bool lands = false;
 	};
 
-	[[nodiscard]] static Particle CreateParticle(crl::time now, bool initial);
+	[[nodiscard]] Particle createParticle(crl::time now, bool initial) const;
 
+	const not_null<RpWidget*> _canvas;
+	SnowDrift *const _drift = nullptr;
 	Ui::Animations::Basic _animation;
 	QImage _sprite;
 	std::vector<Particle> _particles;
-	crl::time _nextFrame = 0;
+	crl::time _lastFrame = 0;
 	QRegion _regionToUpdate;
 };
 

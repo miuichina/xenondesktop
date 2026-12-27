@@ -574,7 +574,8 @@ ChatWidget::ChatWidget(
 	_scroll->setHandleTouch(false);
 	Ui::SetupSnowflakes(
 		_scroll.get(),
-		Core::XenonChatSettings::SnowInChatsValue());
+		Core::XenonChatSettings::SnowInChatsValue(),
+		[=] { return _composeControls && _composeControls->fieldForMention(); });
 	_inner = _scroll->setOwnedWidget(object_ptr<ListWidget>(
 		this,
 		&controller->session(),

@@ -7,6 +7,7 @@ namespace Core::XenonChatSettings {
 extern base::options::toggle HideRecordButton;
 extern base::options::toggle HideBlockedMessages;
 extern base::options::toggle HideGreetingStickers;
+extern base::options::toggle SnowAccumulation;
 inline constexpr auto kMaxSnowflakes = 200;
 extern base::options::option<int> SnowflakeCount;
 

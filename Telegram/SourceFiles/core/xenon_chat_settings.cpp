@@ -15,6 +15,10 @@ base::options::toggle HideBlockedMessages({
 base::options::toggle HideGreetingStickers({
 	.id = "xenon-hide-greeting-stickers",
 });
+base::options::toggle SnowAccumulation({
+	.id = "xenon-snow-accumulation",
+	.defaultValue = true,
+});
 base::options::option<int> SnowflakeCount({
 	.id = "xenon-snowflake-count",
 	.defaultValue = 50,

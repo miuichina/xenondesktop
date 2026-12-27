@@ -432,7 +432,8 @@ HistoryWidget::HistoryWidget(
 	_scroll->setHandleTouch(false);
 	Ui::SetupSnowflakes(
 		_scroll.data(),
-		Core::XenonChatSettings::SnowInChatsValue());
+		Core::XenonChatSettings::SnowInChatsValue(),
+		[=] { return _field && _field->isVisible() && !isSearching(); });
 	_scroll->lockWheelDirection();
 	const auto crossAxis = [=](QPoint delta, Qt::ScrollPhase phase) {
 		return _list && _list->consumeScrollAction(delta, phase);
