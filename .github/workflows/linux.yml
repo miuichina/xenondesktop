@@ -3,6 +3,11 @@ run-name: Linux x64 Release | ${{ github.event_name }} | ${{ github.ref_name }}
 
 "on":
   workflow_dispatch:
+    inputs:
+      rebuild_image:
+        description: Rebuild the Linux dependency image from scratch
+        type: boolean
+        default: false
   push:
     branches: [dev]
     paths-ignore: ['**.md', 'docs/**', 'changelog.txt']
@@ -17,6 +22,9 @@ concurrency:
 jobs:
   linux:
     name: Linux x64 Release
+    permissions:
+      contents: read
+      packages: write
     if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip linux]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -46,23 +54,55 @@ jobs:
           DEBUG= LTO= JOBS=4 python3 gen_dockerfile.py > Dockerfile.generated
           sed -i 's/^dnf -y install cmake /dnf -y --refresh --nobest install cmake /' Dockerfile.generated
 
+      - name: Restore dependency image from GHCR
+        id: image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          REBUILD_IMAGE: ${{ inputs.rebuild_image }}
+        run: |
+          recipe=$(sha256sum Telegram/build/docker/centos_env/Dockerfile.generated | cut -d ' ' -f 1)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-linux-build:amd64-$recipe"
+          echo "tag=$image" >> "$GITHUB_OUTPUT"
+          if ! docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GHCR_TOKEN"; then
+            echo '::warning::GHCR login failed. Building dependencies locally.'
+            exit 0
+          fi
+          echo 'authenticated=true' >> "$GITHUB_OUTPUT"
+          if [[ "$REBUILD_IMAGE" != true ]] && docker pull "$image"; then
+            docker tag "$image" xenon-linux-build
+            echo 'restored=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Docker Buildx
+        if: steps.image.outputs.restored != 'true'
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and cache dependencies
+      - name: Build dependency image
+        if: steps.image.outputs.restored != 'true'
         uses: docker/build-push-action@v7
         with:
           context: Telegram/build/docker/centos_env
           file: Telegram/build/docker/centos_env/Dockerfile.generated
           load: true
           tags: xenon-linux-build
-          cache-from: type=gha,scope=xenon-linux-release-v1
-          cache-to: type=gha,scope=xenon-linux-release-v1,mode=max,ignore-error=true
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       - name: Check build Python XML support
         run: |
           docker run --rm --entrypoint /usr/bin/python3.11 xenon-linux-build \
             -c 'import pyexpat; import xml.etree.ElementTree as ET; ET.fromstring("<release/>"); print("Python XML parser OK:", pyexpat.EXPAT_VERSION)'
+
+      - name: Publish dependency image to GHCR
+        if: github.ref == 'refs/heads/dev' && steps.image.outputs.authenticated == 'true' && steps.image.outputs.restored != 'true'
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: |
+          docker tag xenon-linux-build "$IMAGE"
+          docker push "$IMAGE" || echo '::warning::Could not publish the image. Continuing with local dependencies.'
+
+      - name: Log out of GHCR
+        if: always() && steps.image.outputs.authenticated == 'true'
+        run: docker logout ghcr.io
 
       - name: Identify Linux build environment
         id: build_environment
