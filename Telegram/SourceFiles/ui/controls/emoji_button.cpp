@@ -26,7 +26,7 @@ void EmojiButton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 
 	if (_backgroundVisible) {
-		p.fillRect(e->rect(), _st.bg);
+		Ui::FillBackground(p, e->rect(), _st.bg);
 	}
 	const auto &st = _st.inner;
 	paintRipple(p, st.rippleAreaPosition.x(), st.rippleAreaPosition.y(), _rippleOverride ? &(*_rippleOverride)->c : nullptr);

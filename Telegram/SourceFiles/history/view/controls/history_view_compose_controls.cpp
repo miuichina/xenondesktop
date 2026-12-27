@@ -6342,7 +6342,7 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		}
 		p.drawRoundedRect(full, _st.radius, _st.radius);
 	} else {
-		p.fillRect(clip, _st.bg);
+		Ui::FillBackground(p, clip, _st.bg);
 	}
 }
 
