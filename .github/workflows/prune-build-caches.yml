@@ -1,0 +1,54 @@
+name: Prune build caches
+
+"on":
+  workflow_run:
+    workflows: [Windows x64, Linux x64]
+    branches: [dev]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  prune:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Keep the newest build and compiler caches on dev
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              run = json.load(event)["workflow_run"]
+          families = {
+              ".github/workflows/win.yml": ("windows-objects-v2-x64-",),
+              ".github/workflows/linux.yml": ("linux-objects-v1-X64-", "linux-ccache-v1-"),
+          }
+          suffix = f"-{run['id']}-{run['run_attempt']}"
+          api = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/caches"
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp",
+              f"{api}?ref=refs%2Fheads%2Fdev&sort=created_at&direction=desc&per_page=100",
+          ]))
+          for prefix in families[run["path"]]:
+              entries = [
+                  item for page in pages for item in page["actions_caches"]
+                  if item["ref"] == "refs/heads/dev" and item["key"].startswith(prefix)
+              ]
+              # A successful job may have skipped saving, or a newer run may have finished.
+              if not entries or not entries[0]["key"].endswith(suffix) or not entries[0]["size_in_bytes"]:
+                  print(f"No confirmed replacement for {prefix}, keeping existing caches.")
+                  continue
+              print(f"Keeping {entries[0]['key']}")
+              for old in entries[1:]:
+                  print(f"Removing {old['key']}")
+                  subprocess.run(["gh", "api", "-X", "DELETE", f"{api}/{old['id']}"], check=True)
