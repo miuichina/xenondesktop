@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/animations.h"
 
+#include <optional>
+
 namespace Ui {
 
 class RpWidget;
@@ -29,6 +31,7 @@ public:
 	void paint(QPainter &p, const QRectF &rect);
 	void paintBank(QPainter &p);
 	void setBrush(QBrush brush);
+	void setClaude(bool enabled);
 	void setCount(int count);
 
 private:
@@ -39,6 +42,9 @@ private:
 		QPointF origin;
 		QPointF travel;
 		bool lands = false;
+		float64 phase = 0.;
+		QPointF gust = {};
+		QPointF velocity = {};
 	};
 
 	[[nodiscard]] Particle createParticle(crl::time now, bool initial) const;
@@ -47,8 +53,13 @@ private:
 	SnowDrift *const _drift = nullptr;
 	Ui::Animations::Basic _animation;
 	QImage _sprite;
+	QColor _color;
+	bool _claude = false;
+	bool _windActive = false;
+	std::optional<QPointF> _lastCursor;
 	std::vector<Particle> _particles;
 	crl::time _lastFrame = 0;
+	crl::time _lastPaint = 0;
 	QRegion _regionToUpdate;
 };
 

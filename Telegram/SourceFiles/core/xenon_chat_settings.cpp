@@ -19,6 +19,9 @@ base::options::toggle SnowAccumulation({
 	.id = "xenon-snow-accumulation",
 	.defaultValue = true,
 });
+base::options::toggle ClaudeSnow({
+	.id = "xenon-claude-snow",
+});
 base::options::option<int> SnowflakeCount({
 	.id = "xenon-snowflake-count",
 	.defaultValue = 50,

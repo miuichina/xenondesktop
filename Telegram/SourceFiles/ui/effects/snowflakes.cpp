@@ -21,6 +21,44 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 namespace {
 
+struct Wind {
+	QPointF from;
+	QPointF step;
+	int samples = 0;
+	float64 radius = 0.;
+
+	[[nodiscard]] QPointF impulse(QPointF center) const {
+		auto strength = 0.;
+		for (auto i = 0; i != samples; ++i) {
+			const auto d = center - from - step * (i + .5);
+			const auto weight = std::max(0., 1.
+				- QPointF::dotProduct(d, d) / (radius * radius));
+			strength += weight * weight;
+		}
+		return step * (1.7 * strength);
+	}
+};
+
+[[nodiscard]] Wind CursorWind(
+		not_null<RpWidget*> canvas,
+		std::optional<QPointF> &previous,
+		float64 scale) {
+	if (!canvas->underMouse() || !canvas->isActiveWindow()) {
+		previous.reset();
+		return {};
+	}
+	const auto cursor = QPointF(canvas->mapFromGlobal(QCursor::pos()));
+	const auto start = previous.value_or(cursor);
+	previous = cursor;
+	const auto motion = cursor - start;
+	const auto length = std::hypot(motion.x(), motion.y()) / scale;
+	if (!length || length > 260.) {
+		return {};
+	}
+	const auto samples = int(std::ceil(length / 36.));
+	return { start, motion / samples, samples, 105. * scale };
+}
+
 [[nodiscard]] QImage PrepareSnowflake(QBrush brush) {
 	constexpr auto kPenWidth = 1.;
 	constexpr auto kTailCount = 6;
@@ -104,6 +142,11 @@ void SetupSnowflakes(
 			widget,
 			drift,
 			hasComposer);
+		rpl::single() | rpl::then(
+			Core::XenonChatSettings::ClaudeSnow.changes()
+		) | rpl::on_next([=] {
+			snow->setClaude(Core::XenonChatSettings::ClaudeSnow.value());
+		}, *active);
 		Core::XenonChatSettings::SnowflakeCountValue(
 		) | rpl::on_next([=](int count) {
 			snow->setCount(count);
@@ -136,7 +179,7 @@ Snowflakes::Snowflakes(
 	const auto dt = now - _lastFrame;
 	const auto accumulating = _drift
 		&& Core::XenonChatSettings::SnowAccumulation.value();
-	const auto smooth = accumulating && _drift->interacting();
+	const auto smooth = _windActive || (accumulating && _drift->interacting());
 	if (!_regionToUpdate.isEmpty() && dt >= (smooth ? 15 : 33)) {
 		if (_drift) {
 			if (accumulating && hasComposer()) {
@@ -155,6 +198,19 @@ Snowflakes::Snowflakes(
 	}
 }
 
+void Snowflakes::setClaude(bool enabled) {
+	if (_claude == enabled) {
+		return;
+	}
+	_claude = enabled;
+	_lastCursor.reset();
+	_windActive = false;
+	const auto count = int(_particles.size());
+	_particles.clear();
+	setCount(count);
+	_canvas->update();
+}
+
 void Snowflakes::setCount(int count) {
 	const auto previous = int(_particles.size());
 	_particles.resize(count);
@@ -168,6 +224,20 @@ Snowflakes::Particle Snowflakes::createParticle(
 		crl::time now,
 		bool initial) const {
 	const auto random = QRandomGenerator::global();
+	if (_claude) {
+		const auto size = random->generateDouble();
+		const auto speed = 13. + 18. * size * size + 4. * random->generateDouble();
+		return {
+			.birthTime = now,
+			.scale = .38 + .62 * size,
+			.origin = QPointF(
+				random->generateDouble(),
+				initial ? random->generateDouble() : 0.),
+			.travel = QPointF(6. * (random->generateDouble() - .5), speed),
+			.lands = true,
+			.phase = random->generateDouble() * 2. * M_PI,
+		};
+	}
 	const auto lifetime = random->bounded(8000, 13000);
 	const auto dx = (random->generateDouble() - 0.5) * 0.12;
 	const auto dy = 0.15 + random->generateDouble() * 0.25;
@@ -189,29 +259,85 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 	auto hq = PainterHighQualityEnabler(p);
 	const auto now = crl::now();
 	const auto size = _sprite.deviceIndependentSize();
+	const auto scale = style::ConvertScaleExact(1.);
+	const auto dt = _lastPaint
+		? std::min(now - _lastPaint, crl::time(100)) / 1000.
+		: 0.;
+	_lastPaint = now;
 	if (rect.isEmpty()) {
 		return;
 	}
+	const auto wind = _claude ? CursorWind(_canvas, _lastCursor, scale) : Wind();
+	const auto elapsed = dt / .34;
+	const auto decay = std::exp(-elapsed);
+	_windActive = false;
 	for (auto &particle : _particles) {
-		if (now >= particle.birthTime + particle.lifetime) {
-			particle = createParticle(now, false);
+		auto target = QRectF();
+		auto angle = 0.;
+		auto alpha = 1.;
+		if (_claude) {
+			if (wind.samples) {
+				const auto center = rect.topLeft() + QPointF(
+					particle.origin.x() * rect.width(),
+					particle.origin.y() * rect.height());
+				particle.gust += wind.impulse(center);
+			}
+			particle.velocity = (particle.velocity + particle.gust * elapsed) * decay;
+			particle.gust *= decay;
+			if (particle.velocity.manhattanLength()
+					+ particle.gust.manhattanLength() > 2. * scale) {
+				_windActive = true;
+			}
+			angle = particle.phase + (now - particle.birthTime) / 1250.;
+			const auto drift = particle.travel.x()
+				+ 5.6 * std::cos(angle) + 3.04 * std::cos(1.9 * angle);
+			particle.origin.rx() += (particle.velocity.x()
+				+ drift * scale) * dt / rect.width();
+			particle.origin.rx() -= std::floor(particle.origin.x());
+			particle.origin.ry() += (particle.travel.y() * scale
+				+ particle.velocity.y()) * dt / rect.height();
+			particle.origin.ry() = std::max(0., particle.origin.y());
+			if (particle.origin.y() >= 1.) {
+				particle = createParticle(now, false);
+			}
+			const auto y = particle.origin.y() * rect.height();
+			target.setSize(QSizeF(4., 4.) * scale);
+			target.moveCenter(rect.topLeft() + QPointF(
+				particle.origin.x() * rect.width(),
+				y));
+			alpha = (.14 + .56 * particle.scale)
+				* std::min(1., y / std::min(70. * scale, rect.height() * .25));
+		} else {
+			if (now >= particle.birthTime + particle.lifetime) {
+				particle = createParticle(now, false);
+			}
+			const auto progress = (now - particle.birthTime)
+				/ float64(particle.lifetime);
+			const auto pos = particle.origin + progress * particle.travel;
+			target.setSize(size * particle.scale);
+			target.moveCenter(rect.topLeft() + QPointF(
+				rect.width() * pos.x(),
+				rect.height() * pos.y()));
+			const auto fade = particle.lands ? 1. : (1. - progress) * 5.;
+			alpha = std::min({ 1., progress * 10., fade });
 		}
-		const auto progress = (now - particle.birthTime)
-			/ float64(particle.lifetime);
-		const auto fade = particle.lands ? 1. : (1. - progress) * 5.;
-		const auto alpha = std::min({ 1., progress * 10., fade });
-		const auto pos = particle.origin + progress * particle.travel;
-		auto target = QRectF(QPointF(), size * particle.scale);
-		target.moveCenter(rect.topLeft() + QPointF(
-			rect.width() * pos.x(),
-			rect.height() * pos.y()));
-		_regionToUpdate |= target.toAlignedRect().adjusted(-2, -2, 2, 2);
+		const auto margin = 2 + int(std::ceil(
+			particle.velocity.manhattanLength() * .04));
+		_regionToUpdate |= target.toAlignedRect().adjusted(
+			-margin, -margin, margin, margin);
 		if (particle.lands && _drift && _drift->landed(target.center())) {
 			particle = createParticle(now, false);
 			continue;
 		}
 		p.setOpacity(opacity * alpha);
-		p.drawImage(target, _sprite);
+		if (_claude) {
+			const auto r = scale * particle.scale;
+			const auto tip = QPointF(std::cos(angle), std::sin(angle)) * (.68 * r);
+			p.setPen(QPen(_color, 1.8 * r, Qt::SolidLine, Qt::RoundCap));
+			p.drawLine(target.center() - tip, target.center() + tip);
+		} else {
+			p.drawImage(target, _sprite);
+		}
 	}
 	p.setOpacity(opacity);
 	if (_drift) {
@@ -224,6 +350,7 @@ void Snowflakes::paintBank(QPainter &p) {
 }
 
 void Snowflakes::setBrush(QBrush brush) {
+	_color = brush.color();
 	_sprite = PrepareSnowflake(std::move(brush));
 }
 

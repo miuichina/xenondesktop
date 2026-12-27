@@ -302,6 +302,11 @@ const auto kMeta = BuildHelper({
 			u"Snow accumulation"_q,
 			Core::XenonChatSettings::SnowAccumulation,
 			{ u"snowman"_q, u"snowballs"_q, u"winter"_q });
+		addChatToggle(
+			u"xenon/claude_snow"_q,
+			u"Claude snow"_q,
+			Core::XenonChatSettings::ClaudeSnow,
+			{ u"snowflakes"_q, u"winter"_q });
 	}, snow ? snow->toggledValue() : rpl::producer<bool>(nullptr));
 	builder.addDividerText(rpl::single(
 		u"Snow appears in chats and the main menu from December 24 through January 7. Manual changes last until the next seasonal switch."_q));
