@@ -1859,17 +1859,25 @@ QRect Message::withoutOutsideControls(QRect geometry) const {
 }
 
 QRectF Message::visualBubbleGeometry(int gestureShift) const {
-	if (isHidden() || IsHiddenByBlock(this) || !hasBubble()) {
+	if (isHidden() || IsHiddenByBlock(this)) {
 		return {};
 	}
 	const auto geometry = countGeometry();
+	auto target = withoutOutsideControls(geometry);
+	if (!hasBubble()) {
+		const auto media = this->media();
+		if (!media || !media->isDisplayed()) {
+			return {};
+		}
+		target = media->contentRectForReactions()
+			.translated(target.topLeft())
+			.intersected(target);
+	}
 	const auto shift = SelectionTranslation(
 		this,
 		geometry,
 		delegate()->elementInSelectionMode(this).progress);
-	return QRectF(withoutOutsideControls(geometry)).translated(
-		gestureShift + shift,
-		0.);
+	return QRectF(target).translated(gestureShift + shift, 0.);
 }
 
 void Message::draw(QPainter &p, PaintContext context) const {
