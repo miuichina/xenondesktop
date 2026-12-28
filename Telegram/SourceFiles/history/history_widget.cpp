@@ -445,7 +445,8 @@ HistoryWidget::HistoryWidget(
 			if (_list) {
 				_list->collectSnowTargets(snow);
 			}
-		});
+		},
+		[this] { return _opening.started(); });
 	_scroll->lockWheelDirection();
 	const auto crossAxis = [=](QPoint delta, Qt::ScrollPhase phase) {
 		return _list && _list->consumeScrollAction(delta, phase);
@@ -3673,8 +3674,9 @@ void HistoryWidget::showHistory(
 			}
 			return;
 		} else {
-			if (_panelsSlide.animating()) {
-				_panelsSlide.stop();
+			const auto animating = _opening.animating();
+			_opening.stop();
+			if (animating) {
 				positionSlidingPanels();
 			}
 			_sponsoredMessagesStateKnown = false;
@@ -7024,15 +7026,25 @@ void HistoryWidget::showFast() {
 	show();
 }
 
-void HistoryWidget::animatePanels() {
-	_panelsSlide.start(
-		[this] { positionSlidingPanels(); },
-		0., 1., 300, anim::easeOutQuint);
-	positionSlidingPanels();
+HistoryView::ChatSnapshot HistoryWidget::grabForChatSwitch() {
+	return {
+		.image = HistoryView::GrabBlurSnapshot(this),
+		.top = _scroll->y(),
+		.bottom = _scroll->y() + _scroll->height(),
+	};
+}
+
+void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
+	if (_list) {
+		_list->revealMessages();
+	}
+	_opening.start(this, std::move(previous), [this] {
+		positionSlidingPanels();
+	});
 }
 
 void HistoryWidget::positionSlidingPanels() {
-	const auto progress = _panelsSlide.value(1.);
+	const auto progress = _opening.progress();
 	const auto top = _scroll->y();
 	const auto above = anim::interpolate(-top - st::lineWidth, 0, progress);
 	_topBar->moveToLeft(0, above);
@@ -7050,7 +7062,7 @@ void HistoryWidget::positionSlidingPanels() {
 		_subsectionTabs->setBoundingRect({ 0, y, width(), end - y });
 	}
 	update(0, bottom, width(), height() - bottom);
-	if (!_panelsSlide.animating()) {
+	if (!_opening.animating()) {
 		invalidateBlurBackdrop(false);
 	}
 }
@@ -8378,11 +8390,11 @@ void HistoryWidget::updateSendAsFileGeometry() {
 void HistoryWidget::moveFieldControls() {
 	auto keyboardHeight = 0;
 	auto bottom = height();
-	if (_panelsSlide.animating()) {
+	if (_opening.animating()) {
 		bottom += anim::interpolate(
 			height() - _scroll->y() - _scroll->height(),
 			0,
-			_panelsSlide.value(1.));
+			_opening.progress());
 	}
 	auto maxKeyboardHeight = computeMaxFieldHeight() - fieldHeight();
 	_keyboard->resizeToWidth(width(), maxKeyboardHeight);
@@ -9269,7 +9281,7 @@ void HistoryWidget::updateControlsGeometry() {
 		_topBar->bottomNoMargins(),
 		width - topShadowLeft - topShadowRight,
 		st::lineWidth);
-	if (_panelsSlide.animating()) {
+	if (_opening.animating()) {
 		positionSlidingPanels();
 	}
 }

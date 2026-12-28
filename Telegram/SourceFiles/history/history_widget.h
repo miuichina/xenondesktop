@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_report.h"
 #include "history/view/controls/history_view_bot_menu_button.h"
 #include "history/view/controls/history_view_compose_media_edit_manager.h"
+#include "history/view/history_view_chat_transition.h"
 #include "history/view/history_view_corner_buttons.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "history/history.h"
@@ -233,7 +234,8 @@ public:
 		Window::SlideDirection direction,
 		const Window::SectionSlideParams &params);
 	void showFast();
-	void animatePanels();
+	[[nodiscard]] HistoryView::ChatSnapshot grabForChatSwitch();
+	void animateChatOpening(HistoryView::ChatSnapshot previous);
 	void finishAnimating();
 
 	void doneShow();
@@ -973,7 +975,7 @@ private:
 	bool _synteticScrollEvent = false;
 	Tgw::ScrollFlight _scrollToFlight;
 	Ui::Animations::Simple _scrollToAnimation;
-	Ui::Animations::Simple _panelsSlide;
+	HistoryView::ChatTransition _opening;
 
 	HistoryView::CornerButtons _cornerButtons;
 	std::unique_ptr<HistoryView::PullToNextChannel> _pullToNext;

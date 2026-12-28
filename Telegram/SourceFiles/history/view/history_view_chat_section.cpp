@@ -587,7 +587,8 @@ ChatWidget::ChatWidget(
 			if (_inner) {
 				_inner->collectSnowTargets(snow, _gestureHorizontal);
 			}
-		});
+		},
+		[this] { return _opening.started(); });
 	_inner = _scroll->setOwnedWidget(object_ptr<ListWidget>(
 		this,
 		&controller->session(),
@@ -5246,23 +5247,31 @@ void ChatWidget::recountChatWidth() {
 	controller()->adaptive().setChatLayout(layout);
 }
 
-void ChatWidget::animatePanels() {
-	_panelsSlide.start(
-		[this] { positionSlidingPanels(); },
-		0., 1., 300, anim::easeOutQuint);
-	positionSlidingPanels();
+ChatSnapshot ChatWidget::grabForChatSwitch() {
+	return {
+		.image = HistoryView::GrabBlurSnapshot(this),
+		.top = _scroll->y(),
+		.bottom = _scroll->y() + _scroll->height(),
+	};
+}
+
+void ChatWidget::animateChatOpening(ChatSnapshot previous) {
+	_inner->revealMessages();
+	_opening.start(this, std::move(previous), [this] {
+		positionSlidingPanels();
+	});
 }
 
 int ChatWidget::bottomPanelOffset() const {
 	return anim::interpolate(
 		height() - _scroll->y() - _scroll->height(),
 		0,
-		_panelsSlide.value(1.));
+		_opening.progress());
 }
 
 void ChatWidget::positionSlidingPanels() {
 	// Keep the viewport fixed so the slide never moves the reading position.
-	const auto progress = _panelsSlide.value(1.);
+	const auto progress = _opening.progress();
 	const auto top = _scroll->y();
 	const auto bottom = top + _scroll->height();
 	const auto above = anim::interpolate(-top - st::lineWidth, 0, progress);
@@ -5285,7 +5294,7 @@ void ChatWidget::positionSlidingPanels() {
 	if (_suggestOptions) {
 		update(0, bottom, width(), height() - bottom);
 	}
-	if (!_panelsSlide.animating()) {
+	if (!_opening.animating()) {
 		invalidateBlurBackdrop(false);
 	}
 }
@@ -5404,7 +5413,7 @@ void ChatWidget::updateControlsGeometry() {
 		_supportAutocomplete->setBoundings(_scroll->geometry());
 	}
 
-	if (_panelsSlide.animating()) {
+	if (_opening.animating()) {
 		positionSlidingPanels();
 	} else if (!animatingShow()) {
 		updateSubsectionTabsGeometry();

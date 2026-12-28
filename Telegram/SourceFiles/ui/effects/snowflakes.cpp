@@ -21,6 +21,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 namespace {
 
+constexpr auto kSnowRevealDuration = crl::time(500);
+constexpr auto kFlakeFadeDuration = crl::time(100);
+
 struct Wind {
 	QPointF from;
 	QPointF step;
@@ -120,7 +123,8 @@ void SetupSnowflakes(
 		not_null<RpWidget*> widget,
 		rpl::producer<bool> enabled,
 		Fn<bool()> canAccumulate,
-		Fn<void(SnowDrift&)> targets) {
+		Fn<void(SnowDrift&)> targets,
+		Fn<crl::time()> openingStarted) {
 	const auto active = widget->lifetime().make_state<rpl::lifetime>();
 	rpl::combine(
 		std::move(enabled),
@@ -173,7 +177,7 @@ void SetupSnowflakes(
 		}, *active);
 		widget->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(widget);
-			snow->paint(p, widget->rect());
+			snow->paint(p, widget->rect(), openingStarted ? openingStarted() : 0);
 		}, *active);
 	}, widget->lifetime());
 }
@@ -261,7 +265,10 @@ Snowflakes::Particle Snowflakes::createParticle(
 	};
 }
 
-void Snowflakes::paint(QPainter &p, const QRectF &rect) {
+void Snowflakes::paint(
+		QPainter &p,
+		const QRectF &rect,
+		crl::time openingStarted) {
 	const auto opacity = p.opacity();
 	auto hq = PainterHighQualityEnabler(p);
 	const auto now = crl::now();
@@ -273,6 +280,16 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 	_lastPaint = now;
 	if (rect.isEmpty()) {
 		return;
+	}
+	const auto opening = openingStarted
+		&& (now - openingStarted < kSnowRevealDuration);
+	if (opening && _openingStarted != openingStarted) {
+		_openingStarted = openingStarted;
+		const auto random = QRandomGenerator::global();
+		for (auto &particle : _particles) {
+			particle.revealDelay = random->bounded(
+				int(kSnowRevealDuration - kFlakeFadeDuration) + 1);
+		}
 	}
 	const auto wind = _claude ? CursorWind(_canvas, _lastCursor, scale) : Wind();
 	const auto elapsed = dt / .34;
@@ -327,6 +344,13 @@ void Snowflakes::paint(QPainter &p, const QRectF &rect) {
 			particle.velocity.manhattanLength() * .04));
 		_regionToUpdate |= target.toAlignedRect().adjusted(
 			-margin, -margin, margin, margin);
+		if (opening) {
+			const auto age = now - openingStarted - particle.revealDelay;
+			if (age <= 0) {
+				continue;
+			}
+			alpha *= std::min(1., age / float64(kFlakeFadeDuration));
+		}
 		if (particle.lands && _drift && _drift->landed(target.center())) {
 			particle = createParticle(now, false);
 			continue;

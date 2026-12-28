@@ -20,7 +20,8 @@ void SetupSnowflakes(
 	not_null<RpWidget*> widget,
 	rpl::producer<bool> enabled,
 	Fn<bool()> canAccumulate = nullptr,
-	Fn<void(SnowDrift&)> targets = nullptr);
+	Fn<void(SnowDrift&)> targets = nullptr,
+	Fn<crl::time()> openingStarted = nullptr);
 
 class Snowflakes final {
 public:
@@ -29,7 +30,7 @@ public:
 		SnowDrift *drift,
 		Fn<bool()> canAccumulate);
 
-	void paint(QPainter &p, const QRectF &rect);
+	void paint(QPainter &p, const QRectF &rect, crl::time openingStarted);
 	void setBrush(QBrush brush);
 	void setClaude(bool enabled);
 	void setCount(int count);
@@ -38,6 +39,7 @@ private:
 	struct Particle {
 		crl::time birthTime = 0;
 		crl::time lifetime = 0;
+		crl::time revealDelay = 0;
 		float64 scale = 0.;
 		QPointF origin;
 		QPointF travel;
@@ -59,6 +61,7 @@ private:
 	std::vector<Particle> _particles;
 	crl::time _lastFrame = 0;
 	crl::time _lastPaint = 0;
+	crl::time _openingStarted = 0;
 	QRegion _regionToUpdate;
 };
 

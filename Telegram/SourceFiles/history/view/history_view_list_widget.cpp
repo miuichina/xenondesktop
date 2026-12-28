@@ -3052,6 +3052,9 @@ void ListWidget::updateSize() {
 	resizeToWidth(width(), _minHeight);
 	updateVisibleTopItem();
 	_resizePending = false;
+	if (_reveal.pending()) {
+		update();
+	}
 }
 
 void ListWidget::resizeToWidth(int newWidth, int minHeight) {
@@ -3599,15 +3602,32 @@ void ListWidget::collectSnowTargets(
 	});
 }
 
+void ListWidget::revealMessages() {
+	_reveal.request();
+	update();
+}
+
 void ListWidget::paintEvent(QPaintEvent *e) {
 	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
 	if (_readMetricsTracker) {
 		_readMetricsTracker->setScreenActive(countingReads());
 	}
-	if (overlapped) {
+	if (overlapped || (_reveal.pending() && _resizePending)) {
 		return;
 	} else if (_translateTracker) {
 		_translateTracker->startBunch();
+	}
+	if (_reveal.pending()) {
+		enumerateItems<EnumItemsDirection::BottomToTop>([&](
+				not_null<Element*> view,
+				int top,
+				int bottom) {
+			if (bottom > top) {
+				_reveal.add(view);
+			}
+			return true;
+		});
+		_reveal.start(this, isEmpty());
 	}
 	const auto metricsStale = _readMetricsTracker
 		&& base::take(_readMetricsStale);
@@ -3755,7 +3775,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.fullMessageSelected = selection.fullMessageSelected;
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
-			view->draw(p, context);
+			_reveal.draw(p, view, context);
 			if (view == keptToPaint) {
 				markKeptPainted();
 			}
@@ -3885,6 +3905,11 @@ void ListWidget::paintUserpics(
 
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
+			const auto opacity = backdrop ? 1. : _reveal.opacity(view);
+			if (opacity <= 0.) {
+				return true;
+			}
+			const auto fade = ScopedPainterOpacity(p, opacity);
 			const auto item = view->data();
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
@@ -4012,6 +4037,7 @@ void ListWidget::paintDates(
 		// paint the date if it intersects the painted rect
 		if (dateTop < clip.top() + clip.height()) {
 			auto opacity = (dateInPlace/* || noFloatingDate*/) ? 1. : scrollDateOpacity;
+			opacity *= _reveal.opacity(view);
 			if (opacity > 0.) {
 				p.setOpacity(opacity);
 				int dateY = /*noFloatingDate ? itemtop :*/ (dateTop - st::msgServiceMargin.top());
@@ -4058,6 +4084,7 @@ void ListWidget::paintForumThreadBars(
 
 		// paint the bar if it intersects the painted rect
 		if (barTop < clip.top() + clip.height()) {
+			const auto fade = ScopedPainterOpacity(p, _reveal.opacity(view));
 			const auto barY = barTop - st::msgServiceMargin.top();
 			const auto width = view->width();
 			if (const auto bar = view->Get<ForumThreadBar>()) {

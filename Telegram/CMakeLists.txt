@@ -1370,6 +1370,8 @@ PRIVATE
     history/view/history_view_chat_preview.h
     history/view/history_view_chat_section.cpp
     history/view/history_view_chat_section.h
+    history/view/history_view_chat_transition.cpp
+    history/view/history_view_chat_transition.h
     history/view/history_view_link_preview.cpp
     history/view/history_view_link_preview.h
     history/view/history_view_preview_tooltip.cpp

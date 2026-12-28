@@ -593,9 +593,9 @@ const auto kMeta = BuildHelper({
 #endif
 	addChatToggle(
 		u"xenon/animate_chat_panels"_q,
-		u"Slide panels in when opening a chat"_q,
+		u"Animate chat opening"_q,
 		Core::XenonChatSettings::AnimateChatPanels,
-		{ u"animation"_q, u"chat"_q, u"header"_q, u"input"_q });
+		{ u"animation"_q, u"chat"_q, u"panels"_q, u"messages"_q, u"snow"_q });
 	auto &smoothScroll = base::options::lookup<bool>("xenon-smooth-scroll");
 	const auto smooth = builder.addButton({
 		.id = u"xenon/smooth_scroll"_q,

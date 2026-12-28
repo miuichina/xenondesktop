@@ -102,11 +102,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace {
 
-[[nodiscard]] bool AnimateChatPanels(const Window::SectionShow &params) {
+[[nodiscard]] bool AnimateChatOpening(const Window::SectionShow &params) {
 	return Core::XenonChatSettings::AnimateChatPanels.value()
 		&& params.animated == anim::type::normal
 		&& params.activation != anim::activation::background
+		&& !params.slideFromBottom
+		&& !Core::App().passcodeLocked()
 		&& !anim::Disabled();
+}
+
+[[nodiscard]] HistoryView::ChatSnapshot GrabPreviousChat(
+		Window::SectionWidget *section,
+		not_null<HistoryWidget*> history) {
+	if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(section)) {
+		return chat->isVisible() && !chat->animatingShow()
+			? chat->grabForChatSwitch()
+			: HistoryView::ChatSnapshot();
+	}
+	return (!section && history->peer() && history->isVisible())
+		? history->grabForChatSwitch()
+		: HistoryView::ChatSnapshot();
 }
 
 void ClearBotStartToken(PeerData *peer) {
@@ -1756,7 +1771,14 @@ void MainWidget::showHistory(
 		return false;
 	};
 
-	auto animationParams = animatedShow()
+	const auto opening = peerId && !alreadyThatPeer && !_showAnimation
+		&& AnimateChatOpening(params);
+	auto previous = opening
+		? GrabPreviousChat(_mainSection.data(), _history.get())
+		: HistoryView::ChatSnapshot();
+	const auto useOpening = opening
+		&& (way == Way::ClearStack || !previous.image.isNull());
+	auto animationParams = !useOpening && animatedShow()
 		? prepareHistoryAnimation(peerId)
 		: Window::SectionSlideParams();
 
@@ -1815,8 +1837,8 @@ void MainWidget::showHistory(
 					animationParams);
 			} else {
 				_history->showFast();
-				if (!noPeer && !alreadyThatPeer && AnimateChatPanels(params)) {
-					_history->animatePanels();
+				if (opening && !noPeer) {
+					_history->animateChatOpening(std::move(previous));
 				}
 				crl::on_main(this, [=] {
 					_controller->widget()->setInnerFocus();
@@ -2261,9 +2283,16 @@ void MainWidget::showNewSection(
 		&& !newThirdSection
 		&& (_mainSection != nullptr);
 
-	auto animatedShow = animatesNewSection(
-		params,
-		(newThirdSection != nullptr));
+	const auto opening = !_showAnimation && newMainSection
+		&& AnimateChatOpening(params)
+		&& dynamic_cast<HistoryView::ChatWidget*>(newMainSection.data());
+	auto previous = opening
+		? GrabPreviousChat(_mainSection.data(), _history.get())
+		: HistoryView::ChatSnapshot();
+	const auto useOpening = opening
+		&& (params.way == SectionShow::Way::ClearStack || !previous.image.isNull());
+	auto animatedShow = !useOpening
+		&& animatesNewSection(params, (newThirdSection != nullptr));
 	auto animationParams = animatedShow
 		? (newThirdSection
 			? prepareThirdSectionAnimation(newThirdSection)
@@ -2330,10 +2359,10 @@ void MainWidget::showNewSection(
 		settingSection->showAnimated(direction, animationParams);
 	} else {
 		settingSection->showFast();
-		if (!_showAnimation && !third && AnimateChatPanels(params)) {
+		if (opening) {
 			if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(
 					settingSection.data())) {
-				chat->animatePanels();
+				chat->animateChatOpening(std::move(previous));
 			}
 		}
 	}

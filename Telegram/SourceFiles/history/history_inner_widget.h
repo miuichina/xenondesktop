@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/timer.h"
 #include "data/data_report.h"
+#include "history/view/history_view_chat_transition.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_keyboard_text_selection.h"
 #include "history/view/history_view_link_preview.h"
@@ -266,6 +267,7 @@ public:
 	// updates history->scrollTopItem/scrollTopOffset
 	void visibleAreaUpdated(int top, int bottom);
 	void collectSnowTargets(Ui::SnowDrift &snow);
+	void revealMessages();
 	void paintBackdrop(Painter &p, QRect clip);
 
 	int historyHeight() const;
@@ -647,6 +649,7 @@ private:
 	Ui::PeerUserpicView _forumThreadBarUserpicView;
 
 	// Save visible area coords for painting / pressing userpics.
+	HistoryView::MessageReveal _reveal;
 	int _visibleAreaTop = 0;
 	int _visibleAreaBottom = 0;
 

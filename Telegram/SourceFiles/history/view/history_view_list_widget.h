@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "data/data_messages.h"
 #include "data/data_report.h"
+#include "history/view/history_view_chat_transition.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_element.h"
 #include "history/view/history_view_keyboard_text_selection.h"
@@ -647,6 +648,7 @@ public:
 	~ListWidget();
 
 	[[nodiscard]] int itemTop(not_null<const Element*> view) const;
+	void revealMessages();
 	void paintBackdrop(Painter &p, QRect clip);
 
 protected:
@@ -1104,6 +1106,7 @@ private:
 	bool _readMetricsStale = false;
 
 	int _minHeight = 0;
+	HistoryView::MessageReveal _reveal;
 	int _visibleTop = 0;
 	int _visibleBottom = 0;
 	Element *_visibleTopItem = nullptr;

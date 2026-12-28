@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/weak_ptr.h"
 #include "data/data_messages.h"
 #include "data/data_report.h"
+#include "history/view/history_view_chat_transition.h"
 #include "history/view/history_view_corner_buttons.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "history/view/history_view_list_widget.h"
@@ -125,7 +126,8 @@ public:
 		not_null<Window::SessionController*> controller,
 		ChatViewId id);
 	~ChatWidget();
-	void animatePanels();
+	[[nodiscard]] ChatSnapshot grabForChatSwitch();
+	void animateChatOpening(ChatSnapshot previous);
 
 	[[nodiscard]] ChatViewId id() const {
 		return _id;
@@ -661,7 +663,7 @@ private:
 	int _lastScrollTop = 0;
 	int _scrollTopDelta = 0;
 	int _composeControlsTop = 0;
-	Ui::Animations::Simple _panelsSlide;
+	ChatTransition _opening;
 	crl::time _lastUserScrolled = 0;
 
 	bool _choosingAttach = false;

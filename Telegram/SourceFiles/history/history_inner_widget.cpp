@@ -1569,6 +1569,11 @@ void HistoryInner::collectSnowTargets(Ui::SnowDrift &snow) {
 	});
 }
 
+void HistoryInner::revealMessages() {
+	_reveal.request();
+	update();
+}
+
 void HistoryInner::paintEvent(QPaintEvent *e) {
 	const auto overlapped = _controller->contentOverlapped(this, e);
 	const auto pendingResized = hasPendingResizedItems();
@@ -1593,6 +1598,20 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 
 	const auto historyDisplayedEmpty = _history->isDisplayedEmpty()
 		&& (!_migrated || _migrated->isDisplayedEmpty());
+	if (_reveal.pending()) {
+		enumerateItems<EnumItemsDirection::BottomToTop>([&](
+				not_null<Element*> view,
+				int top,
+				int bottom) {
+			if (bottom > top) {
+				_reveal.add(view);
+			}
+			return true;
+		});
+		_reveal.start(this, historyDisplayedEmpty
+			&& _history->loadedAtTop()
+			&& _history->loadedAtBottom());
+	}
 	if (const auto view = _aboutView ? _aboutView->view() : nullptr) {
 		if (clip.y() < _aboutView->top + _aboutView->height
 			&& clip.y() + clip.height() > _aboutView->top) {
@@ -1802,7 +1821,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			context.fullMessageSelected = selection.fullMessageSelected;
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _widget->itemHighlight(view->data());
-			view->draw(p, context);
+			_reveal.draw(p, view, context);
 			processPainted(view, top, height);
 
 			top += height;
@@ -1871,7 +1890,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 				context.fullMessageSelected = selection.fullMessageSelected;
 				context.messageSelection = selection.messageSelection;
 				context.highlight = _widget->itemHighlight(item);
-				view->draw(p, context);
+				_reveal.draw(p, view, context);
 				processPainted(view, top, height);
 			}
 			top += height;
@@ -1901,6 +1920,11 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
+			const auto opacity = _reveal.opacity(view);
+			if (opacity <= 0.) {
+				return true;
+			}
+			const auto fade = ScopedPainterOpacity(p, opacity);
 			const auto item = view->data();
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
@@ -1941,6 +1965,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		// paint the date if it intersects the painted rect
 		if (dateTop < clip.top() + clip.height()) {
 			auto opacity = dateInPlace ? 1. : scrollDateOpacity;
+			opacity *= _reveal.opacity(view);
 			if (opacity > 0.) {
 				p.setOpacity(opacity);
 				const auto dateY = dateTop - st::msgServiceMargin.top();
@@ -1976,6 +2001,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 
 		// paint the bar if it intersects the painted rect
 		if (barTop < clip.top() + clip.height()) {
+			const auto fade = ScopedPainterOpacity(p, _reveal.opacity(view));
 			const auto barY = barTop - st::msgServiceMargin.top();
 			if (const auto bar = view->Get<HistoryView::ForumThreadBar>()) {
 				bar->paint(p, context.st, barY, _contentWidth, _isChatWide, !barInPlace);
