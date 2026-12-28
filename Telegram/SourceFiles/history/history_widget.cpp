@@ -7027,7 +7027,7 @@ void HistoryWidget::showFast() {
 void HistoryWidget::animatePanels() {
 	_panelsSlide.start(
 		[this] { positionSlidingPanels(); },
-		0., 1., st::slideWrapDuration, anim::linear);
+		0., 1., 300, anim::easeOutQuint);
 	positionSlidingPanels();
 }
 
