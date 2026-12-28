@@ -253,7 +253,7 @@ TranslateBar::TranslateBar(
 
 TranslateBar::~TranslateBar() = default;
 
-void TranslateBar::setBlurBackdrop(Fn<QImage(QRect)> backdrop) {
+void TranslateBar::setBlurBackdrop(Fn<BlurBackdrop(QRect)> backdrop) {
 	_blur = std::make_unique<BlurBackground>(
 		_wrap.entity(),
 		[=] { return backdrop(_wrap.geometry()); },

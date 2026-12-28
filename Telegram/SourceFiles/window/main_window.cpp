@@ -108,13 +108,10 @@ using Core::WindowPosition;
 base::options::toggle OptionWallpaperBackdrop({
 	.id = kOptionWallpaperBackdrop,
 	.name = "Desktop wallpaper backdrop",
-	.scope = [] {
+	.scope = base::options::windows,
 #ifdef Q_OS_WIN
-		return true;
-#else
-		return false;
-#endif
-	},
+	.restartRequired = Platform::MicaBackdropSupported(),
+#endif // Q_OS_WIN
 });
 
 base::options::option<int> OptionWallpaperTintOpacity({
@@ -444,7 +441,18 @@ QImage WithSmallCounter(QImage image, CounterLayerArgs &&args) {
 }
 
 bool UseWallpaperBackdrop() {
+	if (OptionWallpaperBackdrop.restartRequired()) {
+		// The first window fixes the backing store format for this session.
+		static const auto enabled = OptionWallpaperBackdrop.value();
+		return enabled;
+	}
 	return OptionWallpaperBackdrop.relevant() && OptionWallpaperBackdrop.value();
+}
+
+rpl::producer<> WallpaperBackdropOptionChanges() {
+	return OptionWallpaperBackdrop.restartRequired()
+		? rpl::never<>()
+		: OptionWallpaperBackdrop.changes();
 }
 
 MainWindow::MainWindow(not_null<Controller*> controller, bool translucent)

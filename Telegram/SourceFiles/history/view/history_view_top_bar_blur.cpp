@@ -4,6 +4,9 @@
 
 #include "base/options.h"
 #include "window/main_window.h"
+#include "window/section_widget.h"
+#include "ui/chat/chat_theme.h"
+#include "crl/crl_async.h"
 #include "crl/crl_on_main.h"
 #include "ui/image/image_prepare.h"
 #include "ui/effects/layer_backdrop.h"
@@ -34,59 +37,20 @@ namespace {
 auto BlurSnapshotDepth = 0;
 auto ChatWallpaperHiddenDepth = 0;
 
-#ifdef Q_OS_WIN
-void PaintCachedBlurTransition(
-		QPainter &p,
-		QRect area,
-		QRectF source,
-		const QImage &backdrop,
-		float radius,
-		std::vector<QImage> &levels,
-		QImage &interpolated) {
-	const auto lower = std::max(int(std::floor(radius)), 0);
-	const auto upper = std::max(int(std::ceil(radius)), lower);
-	const auto mix = radius - lower;
-	if (levels.size() <= size_t(upper)) {
-		levels.resize(size_t(upper) + 1);
-	}
-	const auto level = [&](int index) -> const QImage & {
-		auto &image = levels[index];
-		if (image.isNull()) {
-			image = index
-				? Ui::BlurBackdropImage(backdrop, index)
-				: backdrop;
-		}
-		return image;
-	};
-	const auto &low = level(lower);
-	if (mix > 0.f) {
-		const auto &high = level(upper);
-		if (interpolated.size() != backdrop.size()) {
-			interpolated = QImage(backdrop.size(), QImage::Format_ARGB32_Premultiplied);
-		}
-		const auto weight = std::clamp(int(std::round(mix * 256)), 0, 256);
-		const auto inverse = 256 - weight;
-		for (auto y = 0; y != interpolated.height(); ++y) {
-			const auto first = reinterpret_cast<const QRgb*>(low.constScanLine(y));
-			const auto second = reinterpret_cast<const QRgb*>(high.constScanLine(y));
-			const auto output = reinterpret_cast<QRgb*>(interpolated.scanLine(y));
-			for (auto x = 0; x != interpolated.width(); ++x) {
-				constexpr auto mask = uint32(0x00FF00FF);
-				const auto rb = (((first[x] & mask) * inverse
-					+ (second[x] & mask) * weight) >> 8) & mask;
-				const auto ag = (((first[x] >> 8) & mask) * inverse
-					+ ((second[x] >> 8) & mask) * weight) & ~mask;
-				output[x] = rb | ag;
-			}
-		}
-	}
-	p.save();
-	p.setRenderHint(QPainter::SmoothPixmapTransform);
-	p.setCompositionMode(QPainter::CompositionMode_Source);
-	p.drawImage(area, mix > 0.f ? interpolated : low, source);
-	p.restore();
+[[nodiscard]] float64 BlurRadius(int imageHeight, int height) {
+	const auto padding = st::topBarBlurRadius;
+	const auto factor = imageHeight / float64(height + 2 * padding);
+	const auto intensity = std::clamp(
+		base::options::value<int>(kOptionBlurIntensity), 1, 200);
+	return padding * factor * intensity / 100.;
 }
-#endif // Q_OS_WIN
+
+[[nodiscard]] QRect RequiredBlurArea(QRect area, float64 scale, int radius) {
+	const auto margin = radius
+		? std::max(0, int(std::ceil((radius + 1) / scale)) - st::topBarBlurRadius)
+		: 0;
+	return area.adjusted(0, -margin, 0, margin);
+}
 
 base::options::toggle OptionChatWallpaperBlur({
 	.id = kOptionChatWallpaperBlur,
@@ -441,6 +405,9 @@ BlurSnapshot::BlurSnapshot(
 	if (_hideChatWallpaper) {
 		++ChatWallpaperHiddenDepth;
 	}
+	if (!kUseBlurSurfaces) {
+		return;
+	}
 	for (const auto child : source->findChildren<QWidget*>()) {
 		const auto cover = dynamic_cast<BlurCover*>(child);
 		if (cover && cover->parentWidget()->isVisibleTo(source)) {
@@ -503,26 +470,111 @@ bool UpdateBlurFrame(TopBarBlurFrame &cached, TopBarBlurFrame frame) {
 void BlurBackdropCache::invalidate() {
 	++_revision;
 	_image = QImage();
+	_blurred.reset();
 }
 
 bool BlurBackdropCache::intersects(QRect area) const {
 	return !_image.isNull() && _area.intersects(area);
 }
 
+BlurBackdrop BlurBackdropCache::render(
+		not_null<QWidget*> widget,
+		QRect area,
+		QPoint origin,
+		float strength,
+		not_null<Ui::ChatTheme*> theme,
+		Fn<void(Painter&, QRect)> content) {
+	const auto padding = st::topBarBlurRadius;
+	const auto clip = area.adjusted(0, -padding, 0, padding);
+	const auto ratio = widget->devicePixelRatioF();
+	const auto scale = ratio / BlurTextureDownscale();
+	const auto size = QSize(
+		std::max(int(std::ceil(clip.width() * scale)), 1),
+		std::max(int(std::ceil(clip.height() * scale)), 1));
+	const auto local = clip.translated(-origin);
+	const auto wallpaper = IncludeChatWallpaperInBlur();
+	const auto fixed = Ui::BackgroundUsesDeviceCoordinates
+		&& Ui::BackgroundUsesDeviceCoordinates(widget);
+	const auto fill = !wallpaper
+		? std::make_optional(st::windowBg->c)
+#ifdef Q_OS_WIN
+		: Platform::MicaBackdropActive(widget)
+		? std::make_optional(QColor(Qt::transparent))
+#endif // Q_OS_WIN
+		: theme->background().colorForFill;
+	auto radius = 0;
+	if (!fixed && fill && strength == 1.f) {
+		radius = std::max(1, int(base::SafeRound(
+			BlurRadius(size.height(), area.height()))));
+		auto slice = blurredSlice(local, scale, radius, ratio);
+		if (!slice.isNull()) {
+			if (fill->alpha()) {
+				QPainter p(&slice);
+				p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+				p.fillRect(slice.rect(), *fill);
+			}
+			return { std::move(slice), true };
+		}
+	}
+	auto image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	Painter p(&image);
+	p.scale(
+		image.width() / float64(clip.width()),
+		image.height() / float64(clip.height()));
+	p.translate(-clip.topLeft());
+#ifdef Q_OS_WIN
+	const auto scope = Platform::WallpaperPaintScope(
+		widget, true, p.worldTransform());
+#endif
+	if (wallpaper) {
+		Window::SectionWidget::PaintBackground(p, theme, widget->size(), clip, true);
+	} else {
+		p.fillRect(clip, st::windowBg);
+	}
+	p.translate(origin);
+	p.setClipRect(local);
+	if (fixed) {
+		content(p, local);
+	} else {
+		paint(p, local, scale, std::move(content), radius, ratio);
+	}
+	p.end();
+	return image;
+}
+
+QImage BlurBackdropCache::blurredSlice(
+		QRect area,
+		float64 scale,
+		int radius,
+		float64 ratio) const {
+	if (!_blurred || _blurred->isNull() || _scale != scale || _ratio != ratio
+		|| _radius != radius || _area.width() != area.width()
+		|| !_area.contains(RequiredBlurArea(area, scale, radius))) {
+		return {};
+	}
+	return _blurred->copy(QRect(
+		(area.topLeft() - _area.topLeft()) * ratio,
+		area.size() * ratio));
+}
+
 void BlurBackdropCache::paint(
 		Painter &p,
 		QRect area,
 		float64 scale,
-		Fn<void(Painter&, QRect)> render) {
+		Fn<void(Painter&, QRect)> render,
+		int radius,
+		float64 ratio) {
 	if (area.isEmpty()) {
 		return;
 	}
 	auto image = _image;
 	auto bounds = _area;
+	const auto required = RequiredBlurArea(area, scale, radius);
 	if (image.isNull() || _scale != scale
-		|| bounds.width() != area.width() || !bounds.contains(area)) {
+		|| bounds.width() != area.width() || !bounds.contains(required)) {
 		const auto revision = _revision;
-		bounds = area.adjusted(0, -area.height(), 0, area.height());
+		bounds = required.adjusted(0, -area.height(), 0, area.height());
 		const auto textureSize = QSize(
 			std::max(int(std::ceil(bounds.width() * scale)), 1),
 			std::max(int(std::ceil(bounds.height() * scale)), 1));
@@ -536,16 +588,54 @@ void BlurBackdropCache::paint(
 			render(cached, bounds);
 		}
 		if (_revision == revision) {
+			_blurred.reset();
 			_scale = scale;
 			_area = bounds;
 			_image = image;
 		}
+	}
+	if (radius && !_image.isNull() && (!_blurred || _radius != radius
+			|| _ratio != ratio)) {
+		_radius = radius;
+		_ratio = ratio;
+		const auto size = bounds.size() * ratio;
+		_blurred = std::make_shared<QImage>();
+		const auto weak = std::weak_ptr(_blurred);
+		crl::async([weak, image, radius, size]() mutable {
+			if (weak.expired()) {
+				return;
+			}
+			auto result = Ui::BlurBackdropImage(std::move(image), radius);
+			if (weak.expired()) {
+				return;
+			}
+			if (result.size() != size) {
+				result = result.scaled(
+					size,
+					Qt::IgnoreAspectRatio,
+					Qt::SmoothTransformation);
+			}
+			crl::on_main([weak, result = std::move(result)]() mutable {
+				if (const auto slot = weak.lock()) {
+					*slot = std::move(result);
+				}
+			});
+		});
 	}
 	p.save();
 	p.setClipRect(area, Qt::IntersectClip);
 	p.setRenderHint(QPainter::SmoothPixmapTransform);
 	p.drawImage(QRectF(bounds.topLeft(), QSizeF(image.size()) / scale), image);
 	p.restore();
+}
+
+const QImage &EmptyBlurForeground() {
+	static const auto result = [] {
+		auto image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		return image;
+	}();
+	return result;
 }
 
 void UpdateBlurForeground(
@@ -604,10 +694,7 @@ TopBarBlurFrame MakeBlurFrame(
 		float strength) {
 	const auto padding = st::topBarBlurRadius;
 	const auto bandHeight = height + 2 * padding;
-	const auto radius = float(padding * backdrop.height()
-		/ float64(bandHeight)
-		* std::clamp(base::options::value<int>(kOptionBlurIntensity), 1, 200)
-		/ 100. * strength);
+	const auto radius = float(BlurRadius(backdrop.height(), height) * strength);
 	tint.setAlphaF(tintOpacity >= 0.f ? tintOpacity : st::topBarBlurTintOpacity);
 #ifdef Q_OS_WIN
 	if (Window::UseWallpaperBackdrop() && tintOpacity < 0.f) {
@@ -618,6 +705,7 @@ TopBarBlurFrame MakeBlurFrame(
 	return {
 		.backdrop = std::move(backdrop),
 		.foreground = std::move(foreground),
+		.original = {},
 		.tint = tint,
 		.radius = radius,
 		.backdropOpacity = opacity,
@@ -639,9 +727,8 @@ void PaintBlurBackdrop(
 	}
 	const auto padding = st::topBarBlurRadius;
 	const auto factor = backdrop.height() / float64(area.height() + 2 * padding);
-	const auto radiusPixels = padding * factor
-		* std::clamp(base::options::value<int>(kOptionBlurIntensity), 1, 200)
-		/ 100. * strength;
+	const auto radiusPixels = BlurRadius(backdrop.height(), area.height())
+		* strength;
 	const auto radius = std::max(1, int(base::SafeRound(radiusPixels)));
 	const auto sharp = (radiusPixels > 0. && radiusPixels < 1.)
 		? backdrop
@@ -686,15 +773,9 @@ std::unique_ptr<Ui::RpWidgetWrap> CreateTopBarBlur(
 		QWidget *parent,
 		Fn<TopBarBlurFrame()> frame,
 		Fn<void()> failed) {
-#ifdef Q_OS_LINUX
-	// Keep blur in the backing store to avoid compositor holes in Linux panels.
-	return nullptr;
-#endif // Q_OS_LINUX
-#ifdef Q_OS_WIN
-	if (parent && parent->window()->testAttribute(Qt::WA_TranslucentBackground)) {
+	if (!kUseBlurSurfaces) {
 		return nullptr;
 	}
-#endif // Q_OS_WIN
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
 	if (Ui::GL::WidgetsRhiSupported()) {
 		struct StartupState {
@@ -809,7 +890,7 @@ std::unique_ptr<Ui::RpWidgetWrap> CreateTopBarBlur(
 
 BlurBackground::BlurBackground(
 		not_null<Ui::RpWidget*> target,
-		Fn<QImage()> backdrop,
+		Fn<BlurBackdrop()> backdrop,
 		Fn<QColor()> tint,
 		float tintOpacity,
 		Fn<float()> strength)
@@ -839,12 +920,67 @@ void BlurBackground::setRadiusStrength(Fn<float()> strength) {
 }
 
 void BlurBackground::invalidate() {
-	_blurLevels.clear();
+	++_generation;
 	_image = QImage();
 	_original = QImage();
 	_raster = QImage();
 	_target->update();
 }
+
+void BlurBackground::refresh() {
+#ifdef Q_OS_WIN
+	if (_strength && !_image.isNull() && !_refreshing) {
+		auto image = PrepareBlurImage(_backdrop().image, _target->size());
+		if (image != _image) {
+			blurLayer(std::move(image));
+		}
+		return;
+	}
+#endif // Q_OS_WIN
+	invalidate();
+}
+
+#ifdef Q_OS_WIN
+void BlurBackground::blurLayer(QImage image) {
+	const auto radius = std::max(1, int(base::SafeRound(
+		BlurRadius(image.height(), _target->height()))));
+	const auto generation = _generation;
+	const auto weak = base::make_weak(this);
+	const auto size = _target->size();
+	const auto ratio = _target->devicePixelRatioF();
+	const auto padding = st::topBarBlurRadius;
+	_refreshing = true;
+	crl::async([=, image = std::move(image)]() mutable {
+		const auto blurred = Ui::BlurBackdropImage(image, radius);
+		const auto factor = blurred.height()
+			/ float64(size.height() + 2 * padding);
+		auto raster = QImage(size * ratio, QImage::Format_ARGB32_Premultiplied);
+		{
+			QPainter p(&raster);
+			p.setRenderHint(QPainter::SmoothPixmapTransform);
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+			p.drawImage(raster.rect(), blurred, QRectF(
+				0, padding * factor, blurred.width(), size.height() * factor));
+		}
+		raster.setDevicePixelRatio(ratio);
+		crl::on_main([
+			weak,
+			generation,
+			image = std::move(image),
+			raster = std::move(raster)
+		]() mutable {
+			if (const auto that = weak.get()) {
+				that->_refreshing = false;
+				if (that->_generation == generation) {
+					that->_image = std::move(image);
+					that->_raster = std::move(raster);
+				}
+				that->_target->update();
+			}
+		});
+	});
+}
+#endif // Q_OS_WIN
 
 void BlurBackground::paint() {
 #ifdef Q_OS_WIN
@@ -875,9 +1011,18 @@ void BlurBackground::paint() {
 #endif
 	const auto enabled = BlurEffectsEnabled(_target);
 	if (enabled && _image.isNull()) {
-		_image = _backdrop();
+		auto backdrop = _backdrop();
+		_image = std::move(backdrop.image);
+		_preblurred = backdrop.blurred;
+#ifdef Q_OS_WIN
+		// Keep the full-window overlay in the backing store. A second RHI
+		// layer would cover the texture widgets underneath during the fade.
+		if (_strength) {
+			_image = PrepareBlurImage(_image, _target->size());
+		}
+#else // Q_OS_WIN
 		if (_strength && !_image.isNull()) {
-			_original = _image;
+			_original = PrepareBlurImage(_image, _target->size(), true);
 			const auto downscale = BlurTextureDownscale();
 			_image = _original.scaled(
 				QSize(
@@ -886,13 +1031,12 @@ void BlurBackground::paint() {
 				Qt::IgnoreAspectRatio,
 				Qt::SmoothTransformation);
 		}
+#endif // Q_OS_WIN
 	}
 	const auto shown = enabled && !_image.isNull();
-	const auto rasterOnly = !_target->mask().isEmpty()
-#ifdef Q_OS_WIN
-		|| Window::UseWallpaperBackdrop()
-#endif // Q_OS_WIN
-		;
+	const auto rasterOnly = !kUseBlurSurfaces
+		|| _preblurred
+		|| !_target->mask().isEmpty();
 	if (rasterOnly && _surface) {
 		_surface.reset();
 	}
@@ -905,17 +1049,32 @@ void BlurBackground::paint() {
 	}
 #endif
 #ifdef Q_OS_WIN
-	if (shown && _strength && mica) {
-		const auto padding = st::topBarBlurRadius;
-		const auto factor = _image.height()
-			/ float64(_target->height() + 2 * padding);
-		const auto radius = padding * factor
-			* std::clamp(base::options::value<int>(kOptionBlurIntensity), 1, 200)
-			/ 100. * std::clamp(_strength(), 0.f, 1.f);
+	if (shown && _strength) {
+		if (_raster.isNull() && !_refreshing) {
+			blurLayer(_image);
+		}
+		const auto fade = _raster.isNull()
+			? 0.f
+			: std::clamp(_strength(), 0.f, 1.f);
 		auto p = Painter(_target);
-		PaintCachedBlurTransition(p, _target->rect(), QRectF(
-			0, padding * factor, _image.width(), _target->height() * factor),
-			_image, float(radius), _blurLevels, _raster);
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		if (fade < 1.f) {
+			const auto original = _backdrop().image;
+			const auto ratio = _target->devicePixelRatioF();
+			if (original.size() == _target->size() * ratio
+				&& original.devicePixelRatioF() == ratio) {
+				p.drawImage(QPoint(), original);
+			} else {
+				p.setRenderHint(QPainter::SmoothPixmapTransform);
+				p.drawImage(_target->rect(), original, QRectF(original.rect()));
+			}
+		}
+		if (fade > 0.f) {
+			p.setOpacity(fade);
+			p.drawImage(QPoint(), _raster);
+			p.setOpacity(1.);
+		}
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		auto tint = _tint();
 		tint.setAlphaF(_tintOpacity >= 0.f ? _tintOpacity : 0.f);
 		if (tint.alpha()) {
@@ -953,6 +1112,9 @@ void BlurBackground::paint() {
 			_surfaceRadiusStrength = radiusStrength;
 			_surface->rpWidget()->update();
 		}
+	} else if (shown && _preblurred) {
+		Painter p(_target);
+		PaintBlurBackdrop(p, _target->rect(), _image, _tint(), _tintOpacity, 0.f);
 	} else if (shown) {
 		const auto tint = _tint();
 		const auto ratio = _target->devicePixelRatioF();
@@ -980,11 +1142,7 @@ void BlurBackground::paint() {
 				tint,
 				tintOpacity,
 				strength);
-			if (_strength && !_original.isNull()
-#ifdef Q_OS_WIN
-				&& !mica
-#endif // Q_OS_WIN
-			) {
+			if (_strength && !_original.isNull()) {
 				p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
 				const auto padding = st::topBarBlurRadius;
 				const auto factor = _original.height()
@@ -1010,15 +1168,10 @@ void BlurBackground::paint() {
 
 void BlurBackground::createSurface() {
 	_surface = CreateTopBarBlur(_target, [=] {
-		static const auto foreground = [] {
-			auto image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
-			image.fill(Qt::transparent);
-			return image;
-		}();
 		const auto strength = _radiusStrength ? _radiusStrength() : 1.f;
 		auto frame = MakeBlurFrame(
 			_image,
-			foreground,
+			EmptyBlurForeground(),
 			_tint(),
 			_target->height(),
 			_tintOpacity,

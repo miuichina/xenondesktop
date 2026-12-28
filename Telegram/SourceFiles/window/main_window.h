@@ -67,6 +67,7 @@ inline constexpr auto kOptionWallpaperTintOpacity
 inline constexpr auto kOptionWallpaperBlur = "xenon-wallpaper-blur";
 
 [[nodiscard]] bool UseWallpaperBackdrop();
+[[nodiscard]] rpl::producer<> WallpaperBackdropOptionChanges();
 
 [[nodiscard]] QImage GenerateCounterLayer(CounterLayerArgs &&args);
 [[nodiscard]] QImage WithSmallCounter(QImage image, CounterLayerArgs &&args);

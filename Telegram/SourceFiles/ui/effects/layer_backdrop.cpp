@@ -22,41 +22,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 
 QImage BlurBackdropImage(QImage image, int radius) {
-	if (!image.hasAlphaChannel()) {
-		return Images::BlurLargeImage(std::move(image), radius);
-	}
-	image = std::move(image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-	auto alpha = QImage(image.size(), QImage::Format_RGB32);
-	auto opaque = true;
-	for (auto y = 0; y != image.height(); ++y) {
-		const auto source = reinterpret_cast<const QRgb*>(image.constScanLine(y));
-		const auto row = reinterpret_cast<QRgb*>(alpha.scanLine(y));
-		for (auto x = 0; x != image.width(); ++x) {
-			const auto value = qAlpha(source[x]);
-			row[x] = qRgb(value, value, value);
-			opaque = opaque && (value == 255);
-		}
-	}
-	image = Images::BlurLargeImage(std::move(image), radius);
-	if (opaque) {
-		return std::move(image).convertToFormat(QImage::Format_RGB32);
-	}
-	alpha = Images::BlurLargeImage(std::move(alpha), radius);
-	for (auto y = 0; y != image.height(); ++y) {
-		const auto source = reinterpret_cast<const QRgb*>(alpha.constScanLine(y));
-		const auto row = reinterpret_cast<QRgb*>(image.scanLine(y));
-		for (auto x = 0; x != image.width(); ++x) {
-			const auto value = qRed(source[x]);
-			row[x] = qRgba(
-				std::min(qRed(row[x]), value),
-				std::min(qGreen(row[x]), value),
-				std::min(qBlue(row[x]), value),
-				value);
-		}
-	}
-	return image;
+	return Images::BlurLargeImageWithAlpha(std::move(image), radius);
 }
-
 
 namespace {
 

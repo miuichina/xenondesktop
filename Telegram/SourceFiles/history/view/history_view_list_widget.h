@@ -646,6 +646,7 @@ public:
 
 	~ListWidget();
 
+	[[nodiscard]] int itemTop(not_null<const Element*> view) const;
 	void paintBackdrop(Painter &p, QRect clip);
 
 protected:
@@ -812,7 +813,6 @@ private:
 	std::unique_ptr<QMimeData> prepareDrag();
 	void performDrag();
 	style::cursor computeMouseCursor() const;
-	int itemTop(not_null<const Element*> view) const;
 	void repaintItem(FullMsgId itemId);
 	void repaintItem(const Element *view);
 	void repaintItem(const Element *view, QRect rect);

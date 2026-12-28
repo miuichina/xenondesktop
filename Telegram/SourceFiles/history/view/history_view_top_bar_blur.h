@@ -6,11 +6,24 @@
 
 #include <QtGui/QImage>
 
+#include <memory>
 #include <vector>
 
 class Painter;
 
+namespace Ui {
+class ChatTheme;
+} // namespace Ui
+
 namespace HistoryView {
+
+// QRhiWidget leaves transparent holes in the backing store. On Windows and
+// Linux they may outlive the composited textures after a full-window grab.
+#if defined Q_OS_WIN || defined Q_OS_LINUX
+inline constexpr auto kUseBlurSurfaces = false;
+#else
+inline constexpr auto kUseBlurSurfaces = true;
+#endif
 
 inline constexpr auto kOptionRealtimeBlur = "xenon-realtime-blur";
 inline constexpr auto kOptionChatWallpaperBlur = "xenon-chat-wallpaper-blur";
@@ -57,6 +70,17 @@ struct TopBarBlurFrame {
 	float cropHeight = 1.f;
 };
 
+struct BlurBackdrop {
+	BlurBackdrop() = default;
+	BlurBackdrop(QImage image, bool blurred = false)
+	: image(std::move(image))
+	, blurred(blurred) {
+	}
+
+	QImage image;
+	bool blurred = false;
+};
+
 struct BlurRasterCache {
 	QImage image;
 	qint64 sourceKey = 0;
@@ -71,20 +95,38 @@ class BlurBackdropCache final {
 public:
 	void invalidate();
 	[[nodiscard]] bool intersects(QRect area) const;
+	[[nodiscard]] BlurBackdrop render(
+		not_null<QWidget*> widget,
+		QRect area,
+		QPoint origin,
+		float strength,
+		not_null<Ui::ChatTheme*> theme,
+		Fn<void(Painter&, QRect)> content);
 	void paint(
 		Painter &p,
 		QRect area,
 		float64 scale,
-		Fn<void(Painter&, QRect)> render);
+		Fn<void(Painter&, QRect)> render,
+		int radius = 0,
+		float64 ratio = 1.);
 
 private:
+	[[nodiscard]] QImage blurredSlice(
+		QRect area,
+		float64 scale,
+		int radius,
+		float64 ratio) const;
 	QImage _image;
+	std::shared_ptr<QImage> _blurred;
+	int _radius = 0;
+	float64 _ratio = 0.;
 	QRect _area;
 	float64 _scale = 0.;
 	uint64 _revision = 0;
 
 };
 
+[[nodiscard]] const QImage &EmptyBlurForeground();
 void UpdateBlurForeground(
 	QImage &cached,
 	QSize size,
@@ -121,27 +163,34 @@ class BlurBackground final : public base::has_weak_ptr {
 public:
 	BlurBackground(
 		not_null<Ui::RpWidget*> target,
-		Fn<QImage()> backdrop,
+		Fn<BlurBackdrop()> backdrop,
 		Fn<QColor()> tint,
 		float tintOpacity = -1.f,
 		Fn<float()> strength = nullptr);
 	~BlurBackground();
 	void invalidate();
+	void refresh();
+	[[nodiscard]] bool refreshing() const { return _refreshing; }
 	void setRadiusStrength(Fn<float()> strength);
 
 private:
 	void paint();
 	void createSurface();
+#ifdef Q_OS_WIN
+	void blurLayer(QImage image);
+#endif // Q_OS_WIN
 	not_null<Ui::RpWidget*> _target;
-	Fn<QImage()> _backdrop;
+	Fn<BlurBackdrop()> _backdrop;
 	Fn<QColor()> _tint;
 	float _tintOpacity = -1.f;
 	Fn<float()> _strength;
 	Fn<float()> _radiusStrength;
 	QImage _image;
 	QImage _original;
+	bool _preblurred = false;
 	QImage _raster;
-	std::vector<QImage> _blurLevels;
+	uint64 _generation = 0;
+	bool _refreshing = false;
 	qint64 _surfaceImageKey = 0;
 	QColor _surfaceTint;
 	float64 _surfaceOpacity = -1.;

@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace HistoryView {
 class BlurBackground;
+struct BlurBackdrop;
 } // namespace HistoryView
 
 namespace Ui {
@@ -37,7 +38,7 @@ public:
 	void raise();
 	void customEmojiRepaint();
 	void finishAnimating();
-	void setBlurBackdrop(Fn<QImage(QRect)> backdrop);
+	void setBlurBackdrop(Fn<HistoryView::BlurBackdrop(QRect)> backdrop);
 	void invalidateBlurBackdrop();
 
 	void setShadowGeometryPostprocess(Fn<QRect(QRect)> postprocess);

@@ -597,12 +597,7 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 			size(),
 			devicePixelRatioF(),
 			[&](Painter &p) { paintBarContent(p); });
-		auto frame = MakeBlurFrame(
-			_blurBackdrop(),
-			_blurForeground,
-			st::topBarBg->c,
-			height());
-		if (UpdateBlurFrame(_blurFrame, std::move(frame))) {
+		if (UpdateBlurFrame(_blurFrame, makeBlurFrame())) {
 			_blurSurface->rpWidget()->update();
 		}
 		return;
@@ -610,13 +605,20 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
 	if (BlurEffectsEnabled(this) && _blurBackdrop) {
-		PaintBlurBackdrop(p, rect(), _blurBackdrop(), st::topBarBg->c,
-			-1.f, 1.f, &_blurRaster);
+		auto backdrop = _blurBackdrop();
+		PaintBlurBackdrop(
+			p,
+			rect(),
+			std::move(backdrop.image),
+			st::topBarBg->c,
+			-1.f,
+			backdrop.blurred ? 0.f : 1.f,
+			&_blurRaster);
 	}
 	paintBarContent(p);
 }
 
-void TopBarWidget::setBlurBackdrop(Fn<QImage()> backdrop) {
+void TopBarWidget::setBlurBackdrop(Fn<BlurBackdrop()> backdrop) {
 	_blurBackdrop = std::move(backdrop);
 	rpl::merge(
 		OptionBlurEffects.changes(),
@@ -625,15 +627,32 @@ void TopBarWidget::setBlurBackdrop(Fn<QImage()> backdrop) {
 	update();
 }
 
+void TopBarWidget::invalidateBlurBackdrop() {
+	if (_blurSurface && _blurSurface->rpWidget()->isVisible()
+		&& !_blurForeground.isNull() && !_animatingMode
+		&& BlurEffectsEnabled(this) && !IsBlurSnapshotActive()) {
+		_blurFrame.backdrop = {};
+		_blurSurface->rpWidget()->update();
+	} else {
+		update();
+	}
+}
+
+TopBarBlurFrame TopBarWidget::makeBlurFrame() {
+	return MakeBlurFrame(
+		_blurBackdrop().image,
+		_blurForeground,
+		st::topBarBg->c,
+		height());
+}
+
 void TopBarWidget::updateBlurSurface() {
-	const auto enabled = BlurEffectsEnabled(this)
-#ifdef Q_OS_WIN
-		&& !Window::UseWallpaperBackdrop()
-#endif // Q_OS_WIN
+	const auto enabled = kUseBlurSurfaces
+		&& BlurEffectsEnabled(this)
 		&& _blurBackdrop
 		&& !_animatingMode
 		&& !_blurGpuFailed
-		&& !_blurBackdrop().isNull();
+		&& !_blurBackdrop().image.isNull();
 	if (enabled && !_blurSurface && !_blurCreatePending) {
 		_blurCreatePending = true;
 		crl::on_main(this, [=] {
@@ -652,6 +671,9 @@ void TopBarWidget::updateBlurSurface() {
 
 void TopBarWidget::createBlurSurface() {
 	_blurSurface = CreateTopBarBlur(this, [=] {
+		if (_blurFrame.backdrop.isNull() && !_blurForeground.isNull()) {
+			_blurFrame = makeBlurFrame();
+		}
 		return _blurFrame;
 	}, [=] {
 		crl::on_main(this, [=] {

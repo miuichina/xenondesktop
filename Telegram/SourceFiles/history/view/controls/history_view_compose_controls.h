@@ -128,6 +128,7 @@ namespace HistoryView {
 class BotMenuButton;
 class FieldHeader;
 class BlurBackground;
+struct BlurBackdrop;
 
 enum class ComposeControlsMode {
 	Normal,
@@ -194,7 +195,7 @@ public:
 
 	void finishAnimating();
 	void setBlurBackdrop(
-		Fn<QImage(QRect)> backdrop,
+		Fn<BlurBackdrop(QRect)> backdrop,
 		Fn<float()> radiusStrength = nullptr);
 	void invalidateBlurBackdrop();
 

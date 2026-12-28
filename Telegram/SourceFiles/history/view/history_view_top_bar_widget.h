@@ -86,7 +86,8 @@ public:
 		return _membersShowAreaActive.events();
 	}
 	void setAnimatingMode(bool enabled);
-	void setBlurBackdrop(Fn<QImage()> backdrop);
+	void setBlurBackdrop(Fn<BlurBackdrop()> backdrop);
+	void invalidateBlurBackdrop();
 
 	void setActiveChat(
 		ActiveChat activeChat,
@@ -203,6 +204,7 @@ private:
 	void paintTopBar(QPainter &p);
 	void paintBarContent(Painter &p);
 	void updateBlurSurface();
+	[[nodiscard]] TopBarBlurFrame makeBlurFrame();
 	void createBlurSurface();
 	[[nodiscard]] PeerData *titleNamePeer() const;
 	void paintStatus(
@@ -231,7 +233,7 @@ private:
 	const not_null<Window::SessionController*> _controller;
 	const bool _primaryWindow = false;
 	ActiveChat _activeChat;
-	Fn<QImage()> _blurBackdrop;
+	Fn<BlurBackdrop()> _blurBackdrop;
 	QImage _blurForeground;
 	TopBarBlurFrame _blurFrame;
 	BlurRasterCache _blurRaster;

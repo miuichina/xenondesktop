@@ -26,6 +26,7 @@ class SessionController;
 namespace HistoryView {
 
 class BlurBackground;
+struct BlurBackdrop;
 
 class TranslateBar final {
 public:
@@ -41,7 +42,7 @@ public:
 	void finishAnimating();
 	[[nodiscard]] Ui::RpWidget *backgroundWidget() { return _wrap.entity(); }
 	void setBackdropEnabled(bool enabled);
-	void setBlurBackdrop(Fn<QImage(QRect)> backdrop);
+	void setBlurBackdrop(Fn<BlurBackdrop(QRect)> backdrop);
 	void invalidateBlurBackdrop();
 
 	void setShadowGeometryPostprocess(Fn<QRect(QRect)> postprocess);

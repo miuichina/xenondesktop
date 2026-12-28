@@ -70,7 +70,7 @@ BottomControls::BottomControls(
 BottomControls::~BottomControls() = default;
 
 void BottomControls::setBlurBackdrop(
-		Fn<QImage(QRect)> backdrop,
+		Fn<BlurBackdrop(QRect)> backdrop,
 		Fn<float()> radiusStrength) {
 	_blur = std::make_unique<BlurBackground>(
 		this,

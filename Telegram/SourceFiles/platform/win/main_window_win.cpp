@@ -634,7 +634,7 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 		Ui::ForceFullRepaint(this);
 	});
 	rpl::merge(
-		base::options::lookup<bool>(Window::kOptionWallpaperBackdrop).changes(),
+		Window::WallpaperBackdropOptionChanges(),
 		base::options::lookup<int>(Window::kOptionWallpaperBlur).changes(),
 		base::options::lookup<int>(Window::kOptionWallpaperTintOpacity).changes(),
 		style::PaletteChanged()

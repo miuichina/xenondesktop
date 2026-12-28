@@ -37,10 +37,6 @@
 #include "window/window_fps_counter.h"
 #include "window/window_session_controller.h"
 
-#ifdef Q_OS_WIN
-#include "platform/win/main_window_win.h"
-#endif // Q_OS_WIN
-
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 
@@ -490,7 +486,7 @@ const auto kMeta = BuildHelper({
 
 #ifdef Q_OS_WIN
 	auto &wallpaperOption = base::options::lookup<bool>(Window::kOptionWallpaperBackdrop);
-	const auto mica = Platform::MicaBackdropSupported();
+	const auto mica = wallpaperOption.restartRequired();
 	const auto wallpaper = builder.addButton({
 		.id = u"xenon/wallpaper_backdrop"_q,
 		.title = mica
@@ -501,9 +497,19 @@ const auto kMeta = BuildHelper({
 	});
 	if (wallpaper) {
 		wallpaper->toggledChanges() | rpl::on_next([
+			controller,
+			mica,
 			option = &wallpaperOption
 		](bool checked) {
 			option->set(checked);
+			if (mica && checked != Window::UseWallpaperBackdrop()) {
+				controller->show(Ui::MakeConfirmBox({
+					.text = tr::lng_settings_need_restart(),
+					.confirmed = [] { Core::Restart(); },
+					.confirmText = tr::lng_settings_restart_now(),
+					.cancelText = tr::lng_settings_restart_later(),
+				}));
+			}
 		}, wallpaper->lifetime());
 	}
 	builder.addDividerText(mica

@@ -1540,7 +1540,7 @@ ComposeControls::~ComposeControls() {
 }
 
 void ComposeControls::setBlurBackdrop(
-		Fn<QImage(QRect)> backdrop,
+		Fn<BlurBackdrop(QRect)> backdrop,
 		Fn<float()> radiusStrength) {
 	_blur = std::make_unique<BlurBackground>(
 		_wrap.get(),

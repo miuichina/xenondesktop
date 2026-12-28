@@ -624,8 +624,10 @@ private:
 	[[nodiscard]] bool hasEnoughLinesForExpand() const;
 	[[nodiscard]] bool textExceedsMaxSize() const;
 	void orderWidgets();
-	[[nodiscard]] QImage blurBackdrop();
-	[[nodiscard]] QImage renderBlurBackdrop(QRect area, bool fullResolution = false);
+	[[nodiscard]] HistoryView::BlurBackdrop blurBackdrop();
+	[[nodiscard]] HistoryView::BlurBackdrop renderBlurBackdrop(
+		QRect area,
+		float strength = 0.f);
 	void invalidateBlurBackdrop(bool contentChanged = true);
 	void updateComposeBlur();
 	[[nodiscard]] float composeBlurStrength() const;
@@ -938,9 +940,9 @@ private:
 
 	object_ptr<HistoryView::TopBarWidget> _topBar;
 	rpl::event_stream<> _barBlurUpdates;
-	QImage _blurBackdrop;
-	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
-	QImage _composeBlurBackdrop;
+	HistoryView::BlurBackdrop _blurBackdrop;
+	std::array<HistoryView::BlurBackdropCache, 3> _blurContentCache;
+	HistoryView::BlurBackdrop _composeBlurBackdrop;
 	HistoryView::BlurRasterCache _composeBlurRaster;
 	QImage _composeBlurForeground;
 	HistoryView::TopBarBlurFrame _composeBlurFrame;

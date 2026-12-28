@@ -461,7 +461,9 @@ HistoryWidget::HistoryWidget(
 		crossAxis);
 	_scroll->scrolls() | rpl::on_next([=] {
 		handleScroll();
-		invalidateBlurBackdrop(false);
+		if (HistoryView::BlurEffectsEnabled(this)) {
+			invalidateBlurBackdrop(false);
+		}
 	}, lifetime());
 	_topBar->setBlurBackdrop([=] { return blurBackdrop(); });
 	base::options::lookup<bool>(Data::kOptionMessageQueue).changes(
@@ -481,7 +483,7 @@ HistoryWidget::HistoryWidget(
 		base::options::lookup<int>(HistoryView::kOptionBlurIntensity).changes(),
 		base::options::lookup<bool>(HistoryView::kOptionChatWallpaperBlur).changes()
 	) | rpl::on_next([=] {
-		invalidateBlurBackdrop(false);
+		invalidateBlurBackdrop();
 		// The field also updates its styling when blur effects are disabled.
 		if (!HistoryView::BlurEffectsEnabled(this)) {
 			updateField();
@@ -3872,26 +3874,29 @@ void HistoryWidget::showHistory(
 		}, _list->lifetime());
 		session().data().viewRepaintRequest(
 		) | rpl::filter([=](Data::RequestViewRepaint request) {
-			if (_list->viewByItem(request.view->data()) != request.view) {
-				return false;
+			return HistoryView::BlurEffectsEnabled(this)
+				&& (_list->viewByItem(request.view->data()) == request.view);
+		}) | rpl::on_next([=](Data::RequestViewRepaint request) {
+			const auto dirty = QRect(
+				0,
+				_list->itemTop(request.view),
+				width(),
+				request.view->height());
+			auto cached = false;
+			for (auto &cache : _blurContentCache) {
+				if (cache.intersects(dirty)) {
+					cache.invalidate();
+					cached = true;
+				}
 			}
-			const auto y = _scroll->y() - _scroll->scrollTop()
-				+ _list->itemTop(request.view);
-			const auto dirty = QRect(0, y, width(), request.view->height());
 			const auto padding = st::topBarBlurRadius;
-			const auto origin = QPoint(_scroll->x(), _scroll->y() - _scroll->scrollTop());
-			const auto cached = std::any_of(
-				_blurContentCache.begin(),
-				_blurContentCache.end(),
-				[&](const auto &cache) {
-					return cache.intersects(dirty.translated(-origin));
-				});
-			return cached || dirty.intersects(QRect(0, 0, width(), _scroll->y())
-				.adjusted(0, -padding, 0, padding))
-				|| dirty.intersects(fieldBackgroundRect()
-					.adjusted(0, -padding, 0, padding));
-		}) | rpl::on_next([=] {
-			invalidateBlurBackdrop();
+			const auto local = dirty.translated(0, _scroll->y() - _scroll->scrollTop());
+			if (cached || local.intersects(QRect(0, 0, width(), _scroll->y())
+					.adjusted(0, -padding, 0, padding))
+				|| local.intersects(fieldBackgroundRect()
+					.adjusted(0, -padding, 0, padding))) {
+				invalidateBlurBackdrop(false);
+			}
 		}, _list->lifetime());
 		_joinChannel->bindVisit(_list.data());
 		_pullToNext->reset(anim::type::instant);
@@ -9116,8 +9121,8 @@ void HistoryWidget::updateControlsGeometry() {
 	for (auto &cache : _blurContentCache) {
 		cache.invalidate();
 	}
-	_blurBackdrop = QImage();
-	_composeBlurBackdrop = QImage();
+	_blurBackdrop = {};
+	_composeBlurBackdrop = {};
 	const auto width = this->width();
 
 	_topBar->resizeToWidth(width);
@@ -10607,7 +10612,7 @@ void HistoryWidget::setupTranslateBar() {
 		controller(),
 		_history);
 	_translateBar->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area.translated(_topBars->pos()));
+		return renderBlurBackdrop(area.translated(_topBars->pos()), 1.f);
 	});
 
 	controller()->adaptive().oneColumnValue(
@@ -10683,7 +10688,7 @@ void HistoryWidget::checkPinnedBarState() {
 			Window::GifPauseReason::Any);
 	}, controller()->gifPauseLevelChanged());
 	_pinnedBar->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area.translated(_topBars->pos()));
+		return renderBlurBackdrop(area.translated(_topBars->pos()), 1.f);
 	});
 	auto pinnedRefreshed = Info::Profile::SharedMediaCountValue(
 		_peer,
@@ -12782,12 +12787,14 @@ void HistoryWidget::setupBarBlur(
 		[=] {
 			const auto that = weak.get();
 			if (!that) {
-				return QImage();
+				return HistoryView::BlurBackdrop();
 			}
 			// The player spans the same column above the history. Reuse the
 			// padded header capture, including messages behind the top bar.
 			if (target->property("mediaPlayerBar").toBool()) {
-				return that->isVisible() ? that->blurBackdrop() : QImage();
+				return that->isVisible()
+					? that->blurBackdrop()
+					: HistoryView::BlurBackdrop();
 			}
 			auto area = QRect(
 				that->mapFromGlobal(background->mapToGlobal(QPoint())),
@@ -12814,7 +12821,7 @@ void HistoryWidget::setupBarBlur(
 		base::options::lookup<bool>(HistoryView::kOptionBlurEffects).changes(),
 		style::PaletteChanged()
 #ifdef Q_OS_WIN
-		, base::options::lookup<bool>(Window::kOptionWallpaperBackdrop).changes()
+		, Window::WallpaperBackdropOptionChanges()
 #endif
 	) | rpl::on_next([=] {
 		const auto enabled = HistoryView::BlurEffectsEnabled(this)
@@ -12834,8 +12841,8 @@ void HistoryWidget::setupBarBlur(
 }
 
 void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
-	_blurBackdrop = QImage();
-	_composeBlurBackdrop = QImage();
+	_blurBackdrop = {};
+	_composeBlurBackdrop = {};
 	if (contentChanged) {
 		for (auto &cache : _blurContentCache) {
 			cache.invalidate();
@@ -12845,7 +12852,11 @@ void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
 	if (_translateBar) {
 		_translateBar->invalidateBlurBackdrop();
 	}
-	_topBar->update();
+	if (contentChanged) {
+		_topBar->update();
+	} else {
+		_topBar->invalidateBlurBackdrop();
+	}
 	if (!HistoryView::BlurEffectsEnabled(this)) {
 		return;
 	}
@@ -12855,68 +12866,38 @@ void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
 	}
 }
 
-QImage HistoryWidget::blurBackdrop() {
-	if (_blurBackdrop.isNull()) {
-		_blurBackdrop = renderBlurBackdrop(_topBar->geometry());
+HistoryView::BlurBackdrop HistoryWidget::blurBackdrop() {
+	if (_blurBackdrop.image.isNull()) {
+		_blurBackdrop = renderBlurBackdrop(_topBar->geometry(), 1.f);
 	}
 	return _blurBackdrop;
 }
 
-QImage HistoryWidget::renderBlurBackdrop(QRect area, bool fullResolution) {
+HistoryView::BlurBackdrop HistoryWidget::renderBlurBackdrop(
+		QRect area,
+		float strength) {
 	if (!_list || _scroll->isHidden() || !_historyInited || area.isEmpty()) {
-		return QImage();
+		return {};
 	}
-	const auto padding = st::topBarBlurRadius;
-	const auto bandHeight = area.height() + 2 * padding;
-	const auto scale = devicePixelRatioF()
-		/ (fullResolution ? 1. : HistoryView::BlurTextureDownscale());
-	auto image = QImage(
-		QSize(
-			std::max(int(std::ceil(area.width() * scale)), 1),
-			std::max(int(std::ceil(bandHeight * scale)), 1)),
-		QImage::Format_ARGB32_Premultiplied);
-	image.fill(Qt::transparent);
-	{
-		Painter p(&image);
-		p.scale(
-			image.width() / float64(area.width()),
-			image.height() / float64(bandHeight));
-		p.translate(-area.x(), padding - area.y());
+	const auto origin = QPoint(
+		_scroll->x(),
+		_scroll->y() - _scroll->scrollTop());
+	const auto index = (area.width() != width()) ? 2
+		: (area.center().y() < height() / 2) ? 0
+		: 1;
+	return _blurContentCache[index].render(
+		this,
+		area,
+		origin,
+		strength,
+		controller()->currentChatTheme(),
+		[&](Painter &p, QRect clip) {
 #ifdef Q_OS_WIN
-		const auto wallpaperScope = Platform::WallpaperPaintScope(
-			this, true, p.worldTransform());
-#endif
-		const auto clip = area.adjusted(0, -padding, 0, padding);
-		if (HistoryView::IncludeChatWallpaperInBlur()) {
-			Window::SectionWidget::PaintBackground(
-				p,
-				controller()->currentChatTheme(),
-				size(),
-				clip,
-				true);
-		} else {
-			p.fillRect(clip, st::windowBg);
-		}
-		const auto origin = QPoint(_scroll->x(), _scroll->y() - _scroll->scrollTop());
-		p.translate(origin);
-		p.setClipRect(clip.translated(-origin));
-		auto &cache = _blurContentCache[area.center().y() < height() / 2 ? 0 : 1];
-		const auto contentClip = clip.translated(-origin);
-		const auto paintContent = [&](Painter &p, QRect area) {
-#ifdef Q_OS_WIN
-			const auto wallpaperScope = Platform::WallpaperPaintScope(
+			const auto scope = Platform::WallpaperPaintScope(
 				_list, true, p.worldTransform());
 #endif
-			_list->paintBackdrop(p, area);
-		};
-		if (Ui::BackgroundUsesDeviceCoordinates
-			&& Ui::BackgroundUsesDeviceCoordinates(this)) {
-			paintContent(p, contentClip);
-		} else {
-			cache.paint(p, contentClip, scale, paintContent);
-		}
-	}
-	return image;
+			_list->paintBackdrop(p, clip);
+		});
 }
 
 float HistoryWidget::composeBlurStrength() const {
@@ -12943,11 +12924,17 @@ void HistoryWidget::paintComposeBackground(Painter &p, QRect area) {
 		&& HistoryView::BlurEffectsEnabled(this)
 		&& (_field->isVisible() || _muteUnmute->isVisible() || _joinChannel->isVisible())
 		&& !isRecording()) {
-		if (_composeBlurBackdrop.isNull()) {
-			_composeBlurBackdrop = renderBlurBackdrop(area);
+		if (_composeBlurBackdrop.image.isNull()) {
+			_composeBlurBackdrop = renderBlurBackdrop(area, strength);
 		}
-		HistoryView::PaintBlurBackdrop(p, area, _composeBlurBackdrop,
-			st::historyReplyBg->c, -1.f, strength, &_composeBlurRaster);
+		HistoryView::PaintBlurBackdrop(
+			p,
+			area,
+			_composeBlurBackdrop.image,
+			st::historyReplyBg->c,
+			-1.f,
+			_composeBlurBackdrop.blurred ? 0.f : strength,
+			&_composeBlurRaster);
 	}
 }
 
@@ -12961,14 +12948,12 @@ void HistoryWidget::updateComposeBlur() {
 		&& _field->isVisible() && !isSearching() && !isRecording()
 		&& !_showAnimation && !area.isEmpty();
 	const auto strength = composeBlurStrength();
-	const auto gpuEnabled = enabled && (strength > 0.f)
-#ifdef Q_OS_WIN
-		&& !Window::UseWallpaperBackdrop()
-#endif // Q_OS_WIN
-		;
+	const auto gpuEnabled = HistoryView::kUseBlurSurfaces
+		&& enabled
+		&& (strength > 0.f);
 	if (_composeBlurRect != area) {
 		_composeBlurRect = area;
-		_composeBlurBackdrop = QImage();
+		_composeBlurBackdrop = {};
 	}
 	_tabbedSelectorToggle->setBackgroundVisible(!enabled);
 	const auto transparent = enabled
@@ -12995,19 +12980,24 @@ void HistoryWidget::updateComposeBlur() {
 		_composeBlurSurface->rpWidget()->setGeometry(area);
 		_composeBlurSurface->rpWidget()->setVisible(gpuEnabled);
 		if (gpuEnabled) {
-			HistoryView::UpdateBlurForeground(
-				_composeBlurForeground,
-				area.size(),
-				devicePixelRatioF(),
-				[&](Painter &p) {
-					p.translate(-area.topLeft());
-					drawField(p, area, false);
-				});
-			if (_composeBlurBackdrop.isNull()) {
+			if (_previewDrawPreview || _editMsgId || _replyTo || _kbReplyTo
+				|| readyToForward() || _suggestOptions) {
+				HistoryView::UpdateBlurForeground(
+					_composeBlurForeground,
+					area.size(),
+					devicePixelRatioF(),
+					[&](Painter &p) {
+						p.translate(-area.topLeft());
+						drawField(p, area, false);
+					});
+			} else {
+				_composeBlurForeground = HistoryView::EmptyBlurForeground();
+			}
+			if (_composeBlurBackdrop.image.isNull()) {
 				_composeBlurBackdrop = renderBlurBackdrop(area);
 			}
 			auto frame = HistoryView::MakeBlurFrame(
-				_composeBlurBackdrop,
+				_composeBlurBackdrop.image,
 				_composeBlurForeground,
 				st::historyReplyBg->c,
 				area.height(), -1.f, strength);

@@ -59,7 +59,7 @@ PinnedBar::~PinnedBar() {
 	_right.button.destroy();
 }
 
-void PinnedBar::setBlurBackdrop(Fn<QImage(QRect)> backdrop) {
+void PinnedBar::setBlurBackdrop(Fn<HistoryView::BlurBackdrop(QRect)> backdrop) {
 	_wrap.setAttribute(Qt::WA_OpaquePaintEvent, false);
 	_blur = std::make_unique<HistoryView::BlurBackground>(
 		_wrap.entity(),

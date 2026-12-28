@@ -343,7 +343,9 @@ private:
 	void sublistDestroyed();
 	void unreadCountUpdated();
 	void updateInnerVisibleArea();
-	[[nodiscard]] QImage renderBlurBackdrop(QRect area);
+	[[nodiscard]] BlurBackdrop renderBlurBackdrop(
+		QRect area,
+		float strength = 0.f);
 	void invalidateBlurBackdrop(bool contentChanged = true);
 	void updateControlsGeometry();
 	void updateAdaptiveLayout();
@@ -594,7 +596,7 @@ private:
 	std::shared_ptr<Ui::ChatTheme> _theme;
 	QPointer<ListWidget> _inner;
 	object_ptr<TopBarWidget> _topBar;
-	QImage _blurBackdrop;
+	BlurBackdrop _blurBackdrop;
 	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
 	object_ptr<Ui::PlainShadow> _topBarShadow;
 	object_ptr<Ui::InnerDropdown> _membersDropdown = { nullptr };

@@ -35,6 +35,7 @@ class IconButton;
 namespace HistoryView {
 
 class BlurBackground;
+struct BlurBackdrop;
 class ChannelBarButton;
 
 enum class BottomControlsMode {
@@ -68,7 +69,9 @@ public:
 		BottomControlsDescriptor descriptor);
 	~BottomControls();
 
-	void setBlurBackdrop(Fn<QImage(QRect)> backdrop, Fn<float()> radiusStrength);
+	void setBlurBackdrop(
+		Fn<BlurBackdrop(QRect)> backdrop,
+		Fn<float()> radiusStrength);
 	void invalidateBlurBackdrop();
 	void setCanSendMessages(bool value);
 	void setTopic(Data::ForumTopic *topic);

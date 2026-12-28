@@ -40,6 +40,7 @@ class ElasticScroll;
 
 namespace HistoryView {
 
+struct BlurBackdrop;
 class BusinessBotStatus;
 class ContactStatus;
 class ListWidget;
@@ -64,7 +65,7 @@ struct TopControlsDescriptor {
 	Fn<void()> showAtStart;
 	Fn<void(Data::MessagePosition)> showAtPosition;
 	Fn<ClickHandlerContext(FullMsgId)> preparePinnedClickContext;
-	Fn<QImage(QRect)> blurBackdrop;
+	Fn<BlurBackdrop(QRect)> blurBackdrop;
 };
 
 class TopControls final {
@@ -137,7 +138,7 @@ private:
 	Fn<void()> _showAtStart;
 	Fn<void(Data::MessagePosition)> _showAtPosition;
 	Fn<ClickHandlerContext(FullMsgId)> _preparePinnedClickContext;
-	Fn<QImage(QRect)> _blurBackdrop;
+	Fn<BlurBackdrop(QRect)> _blurBackdrop;
 
 	const std::unique_ptr<Ui::RpWidget> _wrap;
 	const std::unique_ptr<Ui::RpWidget> _topBars;

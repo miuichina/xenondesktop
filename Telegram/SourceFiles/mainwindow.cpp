@@ -70,15 +70,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace {
 
+#ifdef Q_OS_WIN
+constexpr auto kBackdropFrameInterval = crl::time(33);
+#else
 constexpr auto kBackdropFrameInterval = crl::time(16);
+#endif // Q_OS_WIN
 
 bool LayerLiveBlurEnabled(QWidget *widget) {
 	return base::options::value<bool>(HistoryView::kOptionRealtimeBlur)
-		&& HistoryView::BlurEffectsEnabled(widget)
-#ifdef Q_OS_WIN
-		&& !Platform::MicaBackdropActive(widget)
-#endif // Q_OS_WIN
-		;
+		&& HistoryView::BlurEffectsEnabled(widget);
 }
 
 QImage GrabLayerBackdrop(not_null<QWidget*> widget) {
@@ -144,7 +144,7 @@ LayerBlur::LayerBlur(
 , _backdrop(std::move(backdrop))
 , _transition(st::boxDuration)
 , _blur(&_widget, [=] {
-	return HistoryView::PrepareBlurImage(_backdrop, _widget.size(), true);
+	return _backdrop;
 }, [] { return QColor(Qt::transparent); }, 0.f, [=] {
 	return float(_transition.value(crl::now()));
 })
@@ -156,11 +156,17 @@ LayerBlur::LayerBlur(
 	_backdropRefresh.setSingleShot(true);
 	_backdropRefresh.setTimerType(Qt::PreciseTimer);
 	QObject::connect(&_backdropRefresh, &QTimer::timeout, this, [this] {
-		if (_widget.isVisible()
+		if (_transition.shown() && _widget.isVisible()
 #ifdef Q_OS_WIN
 			&& !Platform::WallpaperInteractiveMove(&_widget)
 #endif // Q_OS_WIN
 			&& HistoryView::BlurEffectsEnabled(&_widget)) {
+#ifdef Q_OS_WIN
+			if (_blur.refreshing() || _transition.animating(crl::now())) {
+				_backdropRefresh.start(int(kBackdropFrameInterval));
+				return;
+			}
+#endif // Q_OS_WIN
 			refreshBackdrop();
 		}
 	});
@@ -229,6 +235,7 @@ bool LayerBlur::eventFilter(QObject *object, QEvent *event) {
 	const auto type = event->type();
 	if ((type != QEvent::UpdateRequest && type != QEvent::Paint)
 		|| _backdropRefresh.isActive()
+		|| !_transition.shown()
 		|| !_widget.isVisible()
 		|| HistoryView::IsBlurSnapshotActive()
 		|| !LayerLiveBlurEnabled(&_widget)) {
@@ -241,12 +248,18 @@ bool LayerBlur::eventFilter(QObject *object, QEvent *event) {
 		// Repaints requested by the modal or its blur surface do not dirty it.
 		if (const auto manager = QWidgetPrivate::get(window)->maybeRepaintManager()) {
 			const auto dirty = manager->dirtyWidgetList();
+#ifdef Q_OS_WIN
+			// Backing-store damage includes the overlay's own frames.
+			const auto damaged = false;
+#else
 			const auto body = _layer->parentWidget();
 			const auto area = QRect(body->mapTo(window, QPoint()), body->size());
-			if (manager->dirtyRegion().intersects(area)
-				|| std::any_of(dirty.begin(), dirty.end(), [&](QWidget *widget) {
-					return isBackdropWidget(widget);
-				})) {
+			const auto damaged = manager->dirtyRegion().intersects(area);
+#endif // Q_OS_WIN
+			if (damaged || std::any_of(
+					dirty.begin(),
+					dirty.end(),
+					[&](QWidget *widget) { return isBackdropWidget(widget); })) {
 				scheduleBackdropRefresh();
 			}
 		}
@@ -309,6 +322,8 @@ void LayerBlur::update() {
 	if (changed) {
 		if (shown) {
 			_finished = false;
+		} else {
+			_backdropRefresh.stop();
 		}
 		_widget.stackUnder(_layer);
 		_animation.start();
@@ -324,7 +339,9 @@ void LayerBlur::update() {
 }
 
 void LayerBlur::scheduleBackdropRefresh() {
-	if (!_backdropRefresh.isActive() && _widget.isVisible()
+	if (_transition.shown()
+		&& !_backdropRefresh.isActive()
+		&& _widget.isVisible()
 #ifdef Q_OS_WIN
 		&& !Platform::WallpaperInteractiveMove(&_widget)
 #endif // Q_OS_WIN
@@ -374,7 +391,7 @@ void LayerBlur::refreshBackdrop() {
 			p.restore();
 		}
 	}
-	_blur.invalidate();
+	_blur.refresh();
 }
 
 void LayerBlur::finish() {
