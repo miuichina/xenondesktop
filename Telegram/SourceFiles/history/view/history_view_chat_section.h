@@ -125,6 +125,7 @@ public:
 		not_null<Window::SessionController*> controller,
 		ChatViewId id);
 	~ChatWidget();
+	void animatePanels();
 
 	[[nodiscard]] ChatViewId id() const {
 		return _id;
@@ -348,6 +349,8 @@ private:
 		float strength = 0.f);
 	void invalidateBlurBackdrop(bool contentChanged = true);
 	void updateControlsGeometry();
+	void positionSlidingPanels();
+	[[nodiscard]] int bottomPanelOffset() const;
 	void updateAdaptiveLayout();
 	void saveHistoryScrollState(const ListMemento &state);
 	void saveState(not_null<ChatMemento*> memento);
@@ -658,6 +661,7 @@ private:
 	int _lastScrollTop = 0;
 	int _scrollTopDelta = 0;
 	int _composeControlsTop = 0;
+	Ui::Animations::Simple _panelsSlide;
 	crl::time _lastUserScrolled = 0;
 
 	bool _choosingAttach = false;

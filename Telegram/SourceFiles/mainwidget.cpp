@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
 #include "core/update_checker.h"
+#include "core/xenon_chat_settings.h"
 #include "data/components/scheduled_messages.h"
 #include "data/stickers/data_stickers.h"
 #include "data/data_changes.h"
@@ -100,6 +101,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QMimeData>
 
 namespace {
+
+[[nodiscard]] bool AnimateChatPanels(const Window::SectionShow &params) {
+	return Core::XenonChatSettings::AnimateChatPanels.value()
+		&& params.animated == anim::type::normal
+		&& params.activation != anim::activation::background
+		&& !anim::Disabled();
+}
 
 void ClearBotStartToken(PeerData *peer) {
 	if (peer && peer->isUser() && peer->asUser()->isBot()) {
@@ -1807,6 +1815,9 @@ void MainWidget::showHistory(
 					animationParams);
 			} else {
 				_history->showFast();
+				if (!noPeer && !alreadyThatPeer && AnimateChatPanels(params)) {
+					_history->animatePanels();
+				}
 				crl::on_main(this, [=] {
 					_controller->widget()->setInnerFocus();
 				});
@@ -2319,6 +2330,12 @@ void MainWidget::showNewSection(
 		settingSection->showAnimated(direction, animationParams);
 	} else {
 		settingSection->showFast();
+		if (!_showAnimation && !third && AnimateChatPanels(params)) {
+			if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(
+					settingSection.data())) {
+				chat->animatePanels();
+			}
+		}
 	}
 
 	floatPlayerCheckVisibility();

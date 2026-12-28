@@ -143,6 +143,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_xenon.h"
 #include "window/window_session_controller.h"
 
+#include "styles/style_basic.h"
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -4621,7 +4622,7 @@ void ChatWidget::showAtPosition(
 void ChatWidget::updateAdaptiveLayout() {
 	_topBarShadow->moveToLeft(
 		controller()->adaptive().isOneColumn() ? 0 : st::lineWidth,
-		_topBar->height());
+		_topBar->bottomNoMargins());
 }
 
 Dialogs::RowDescriptor ChatWidget::activeChat() const {
@@ -5245,6 +5246,50 @@ void ChatWidget::recountChatWidth() {
 	controller()->adaptive().setChatLayout(layout);
 }
 
+void ChatWidget::animatePanels() {
+	_panelsSlide.start(
+		[this] { positionSlidingPanels(); },
+		0., 1., st::slideWrapDuration, anim::linear);
+	positionSlidingPanels();
+}
+
+int ChatWidget::bottomPanelOffset() const {
+	return anim::interpolate(
+		height() - _scroll->y() - _scroll->height(),
+		0,
+		_panelsSlide.value(1.));
+}
+
+void ChatWidget::positionSlidingPanels() {
+	// Keep the viewport fixed so the slide never moves the reading position.
+	const auto progress = _panelsSlide.value(1.);
+	const auto top = _scroll->y();
+	const auto bottom = top + _scroll->height();
+	const auto above = anim::interpolate(-top - st::lineWidth, 0, progress);
+	const auto below = bottomPanelOffset();
+	_topBar->move(0, above);
+	updateAdaptiveLayout();
+	_topControls->move(
+		_scroll->x(),
+		_topBar->bottomNoMargins()
+			+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0));
+	_composeControls->move(0, _composeControlsTop + below);
+	const auto actions = _bottom->contentHeight();
+	if (actions > 0) {
+		_bottom->move(0, height() - actions + below);
+	}
+	if (_kbScroll && _kbShown && !_kbScroll->isHidden()) {
+		_kbScroll->move(0, height() - actions - _kbScroll->height() + below);
+	}
+	updateSubsectionTabsGeometry();
+	if (_suggestOptions) {
+		update(0, bottom, width(), height() - bottom);
+	}
+	if (!_panelsSlide.animating()) {
+		invalidateBlurBackdrop(false);
+	}
+}
+
 void ChatWidget::updateControlsGeometry() {
 	for (auto &cache : _blurContentCache) {
 		cache.invalidate();
@@ -5269,7 +5314,7 @@ void ChatWidget::updateControlsGeometry() {
 		? _subsectionTabs->bottomSkip()
 		: 0;
 	const auto innerWidth = contentWidth - tabsLeftSkip;
-	const auto subsectionTabsTop = _topBar->bottomNoMargins();
+	const auto subsectionTabsTop = _topBar->heightNoMargins();
 	const auto topControlsTop = subsectionTabsTop
 		+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0);
 	_topControls->move(tabsLeftSkip, topControlsTop);
@@ -5359,7 +5404,9 @@ void ChatWidget::updateControlsGeometry() {
 		_supportAutocomplete->setBoundings(_scroll->geometry());
 	}
 
-	if (!animatingShow()) {
+	if (_panelsSlide.animating()) {
+		positionSlidingPanels();
+	} else if (!animatingShow()) {
 		updateSubsectionTabsGeometry();
 	}
 
@@ -5375,10 +5422,13 @@ void ChatWidget::updateSubsectionTabsGeometry() {
 	if (!_subsectionTabs) {
 		return;
 	}
-	const auto subsectionTabsTop = _topBar->bottomNoMargins();
+	const auto subsectionTabsTop = _subsectionTabs->topSkip()
+		? _topBar->bottomNoMargins()
+		: _topBar->heightNoMargins();
 	const auto scrollBottom = _scroll->y() + _scroll->height();
 	const auto areaHeight = scrollBottom
 		+ _subsectionTabs->bottomSkip()
+		+ (_subsectionTabs->bottomSkip() ? bottomPanelOffset() : 0)
 		- subsectionTabsTop;
 	_subsectionTabs->setBoundingRect(
 		{ 0, subsectionTabsTop, width(), areaHeight });
@@ -5439,7 +5489,7 @@ QRect ChatWidget::suggestOptionsBarRect() const {
 	}
 	return QRect(
 		0,
-		_composeControlsTop - st::historyReplyHeight,
+		_composeControlsTop - st::historyReplyHeight + bottomPanelOffset(),
 		width(),
 		st::historyReplyHeight);
 }
@@ -5452,7 +5502,7 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	const auto aboveHeight = _topBar->height();
+	const auto aboveHeight = std::max(_topBar->bottomNoMargins(), 0);
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
 	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);

@@ -233,6 +233,7 @@ public:
 		Window::SlideDirection direction,
 		const Window::SectionSlideParams &params);
 	void showFast();
+	void animatePanels();
 	void finishAnimating();
 
 	void doneShow();
@@ -590,6 +591,7 @@ private:
 	// Updates position of controls around the message field,
 	// like send button, emoji button and others.
 	void moveFieldControls();
+	void positionSlidingPanels();
 	void updateFieldSize();
 	void initAiButton();
 	void updateAiButtonVisibility();
@@ -971,6 +973,7 @@ private:
 	bool _synteticScrollEvent = false;
 	Tgw::ScrollFlight _scrollToFlight;
 	Ui::Animations::Simple _scrollToAnimation;
+	Ui::Animations::Simple _panelsSlide;
 
 	HistoryView::CornerButtons _cornerButtons;
 	std::unique_ptr<HistoryView::PullToNextChannel> _pullToNext;

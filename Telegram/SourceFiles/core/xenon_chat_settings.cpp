@@ -6,6 +6,10 @@
 
 namespace Core::XenonChatSettings {
 
+base::options::toggle AnimateChatPanels({
+	.id = "xenon-animate-chat-panels",
+	.defaultValue = false,
+});
 base::options::toggle HideRecordButton({
 	.id = "xenon-hide-record-button",
 });

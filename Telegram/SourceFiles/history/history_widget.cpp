@@ -234,6 +234,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_slide_animation.h"
 
 #include "styles/style_boxes.h"
+#include "styles/style_basic.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
@@ -3672,6 +3673,10 @@ void HistoryWidget::showHistory(
 			}
 			return;
 		} else {
+			if (_panelsSlide.animating()) {
+				_panelsSlide.stop();
+				positionSlidingPanels();
+			}
 			_sponsoredMessagesStateKnown = false;
 			session().sponsoredMessages().clearItems(_history);
 			session().data().hideShownSpoilers();
@@ -7019,6 +7024,37 @@ void HistoryWidget::showFast() {
 	show();
 }
 
+void HistoryWidget::animatePanels() {
+	_panelsSlide.start(
+		[this] { positionSlidingPanels(); },
+		0., 1., st::slideWrapDuration, anim::linear);
+	positionSlidingPanels();
+}
+
+void HistoryWidget::positionSlidingPanels() {
+	const auto progress = _panelsSlide.value(1.);
+	const auto top = _scroll->y();
+	const auto above = anim::interpolate(-top - st::lineWidth, 0, progress);
+	_topBar->moveToLeft(0, above);
+	_topShadow->move(_topShadow->x(), _topBar->bottomNoMargins());
+	_topBars->move(
+		_topBars->x(),
+		_topBar->bottomNoMargins()
+			+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0));
+	moveFieldControls();
+	const auto bottom = top + _scroll->height();
+	if (_subsectionTabs && !_subsectionTabs->leftSkip()) {
+		const auto y = _topBar->bottomNoMargins();
+		const auto end = bottom + _subsectionTabs->bottomSkip()
+			+ anim::interpolate(height() - bottom, 0, progress);
+		_subsectionTabs->setBoundingRect({ 0, y, width(), end - y });
+	}
+	update(0, bottom, width(), height() - bottom);
+	if (!_panelsSlide.animating()) {
+		invalidateBlurBackdrop(false);
+	}
+}
+
 void HistoryWidget::showFinished() {
 	_cornerButtons.finishAnimations();
 	if (_pinnedBar) {
@@ -8342,6 +8378,12 @@ void HistoryWidget::updateSendAsFileGeometry() {
 void HistoryWidget::moveFieldControls() {
 	auto keyboardHeight = 0;
 	auto bottom = height();
+	if (_panelsSlide.animating()) {
+		bottom += anim::interpolate(
+			height() - _scroll->y() - _scroll->height(),
+			0,
+			_panelsSlide.value(1.));
+	}
 	auto maxKeyboardHeight = computeMaxFieldHeight() - fieldHeight();
 	_keyboard->resizeToWidth(width(), maxKeyboardHeight);
 	if (_kbShown) {
@@ -9227,6 +9269,9 @@ void HistoryWidget::updateControlsGeometry() {
 		_topBar->bottomNoMargins(),
 		width - topShadowLeft - topShadowRight,
 		st::lineWidth);
+	if (_panelsSlide.animating()) {
+		positionSlidingPanels();
+	}
 }
 
 void HistoryWidget::itemRemoved(not_null<const HistoryItem*> item) {
@@ -9456,7 +9501,7 @@ void HistoryWidget::updateHistoryGeometry(
 
 	const auto newScrollWidth = width()
 		- (_subsectionTabs ? _subsectionTabs->leftSkip() : 0);
-	const auto subsectionTabsTop = _topBar->bottomNoMargins();
+	const auto subsectionTabsTop = _topBar->heightNoMargins();
 	auto newScrollHeight = height()
 		- subsectionTabsTop
 		- (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
