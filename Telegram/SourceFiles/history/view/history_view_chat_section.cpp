@@ -632,22 +632,19 @@ ChatWidget::ChatWidget(
 		return BlurEffectsEnabled(this)
 			&& (request.view->delegate().get() == _inner.data());
 	}) | rpl::on_next([=](Data::RequestViewRepaint request) {
-		const auto dirty = QRect(
-			0,
-			_inner->itemTop(request.view),
-			width(),
-			request.view->height());
-		auto cached = false;
+		const auto itemTop = _inner->itemTop(request.view);
+		const auto dirty = request.rect.isNull()
+			? QRect(0, itemTop, width(), request.view->height())
+			: request.rect.translated(0, itemTop);
 		for (auto &cache : _blurContentCache) {
-			if (cache.intersects(dirty)) {
-				cache.invalidate();
-				cached = true;
-			}
+			cache.markDirty(dirty);
 		}
-		const auto padding = st::topBarBlurRadius;
-		const auto top = dirty.y() - _scroll->scrollTop();
-		if (cached || top < padding
-			|| top + dirty.height() > _scroll->height() - padding) {
+		const auto padding = 2 * st::topBarBlurRadius;
+		const auto bottom = _scroll->y() + _scroll->height();
+		const auto local = dirty.translated(0, _scroll->y() - _scroll->scrollTop());
+		if (local.intersects(QRect(0, 0, width(), _scroll->y() + padding))
+			|| local.intersects(QRect(0, bottom - padding, width(),
+				height() - bottom + padding))) {
 			invalidateBlurBackdrop(false);
 		}
 	}, lifetime());
@@ -5313,10 +5310,6 @@ void ChatWidget::positionSlidingPanels() {
 }
 
 void ChatWidget::updateControlsGeometry() {
-	for (auto &cache : _blurContentCache) {
-		cache.invalidate();
-	}
-	_blurBackdrop = {};
 	invalidateBlurBackdrop();
 	const auto contentWidth = width();
 

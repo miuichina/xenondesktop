@@ -5,7 +5,9 @@
 #include "base/weak_ptr.h"
 
 #include <QtGui/QImage>
+#include <QtGui/QRegion>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -72,13 +74,15 @@ struct TopBarBlurFrame {
 
 struct BlurBackdrop {
 	BlurBackdrop() = default;
-	BlurBackdrop(QImage image, bool blurred = false)
-	: image(std::move(image))
-	, blurred(blurred) {
+	BlurBackdrop(QImage image) : image(std::move(image)) {
 	}
 
 	QImage image;
-	bool blurred = false;
+	// A non-empty source selects an already blurred strip of the scrolling
+	// message layer. The wallpaper stays anchored to the viewport.
+	QRect source;
+	QImage wallpaper;
+	QColor fill;
 };
 
 struct BlurRasterCache {
@@ -94,6 +98,7 @@ struct BlurRasterCache {
 class BlurBackdropCache final {
 public:
 	void invalidate();
+	void markDirty(QRect area);
 	[[nodiscard]] bool intersects(QRect area) const;
 	[[nodiscard]] BlurBackdrop render(
 		not_null<QWidget*> widget,
@@ -111,13 +116,36 @@ public:
 		float64 ratio = 1.);
 
 private:
-	[[nodiscard]] QImage blurredSlice(
+	struct Wallpaper {
+		QImage blurred;
+		QRect clip;
+		QSize size;
+		qint64 key = 0;
+		int radius = 0;
+	};
+	[[nodiscard]] QImage blurredWallpaper(
+		not_null<Ui::ChatTheme*> theme,
+		QSize viewport,
+		QRect clip,
+		QSize size,
+		float64 ratio,
+		int radius);
+	struct Band {
+		QImage image;
+		QRect area;
+	};
+	Band prepare(
 		QRect area,
 		float64 scale,
+		Fn<void(Painter&, QRect)> render,
 		int radius,
-		float64 ratio) const;
+		float64 ratio,
+		bool ahead);
+
+	std::array<Wallpaper, 3> _wallpapers;
 	QImage _image;
-	std::shared_ptr<QImage> _blurred;
+	std::shared_ptr<Band> _blurred;
+	QRegion _dirty;
 	int _radius = 0;
 	float64 _ratio = 0.;
 	QRect _area;
@@ -148,7 +176,7 @@ void UpdateBlurForeground(
 void PaintBlurBackdrop(
 	Painter &p,
 	QRect area,
-	QImage backdrop,
+	BlurBackdrop frame,
 	QColor tint,
 	float tintOpacity = -1.f,
 	float strength = 1.f,
@@ -185,9 +213,8 @@ private:
 	float _tintOpacity = -1.f;
 	Fn<float()> _strength;
 	Fn<float()> _radiusStrength;
-	QImage _image;
+	BlurBackdrop _frame;
 	QImage _original;
-	bool _preblurred = false;
 	QImage _raster;
 	uint64 _generation = 0;
 	bool _refreshing = false;

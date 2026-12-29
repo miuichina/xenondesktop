@@ -83,6 +83,9 @@ void PaintPanel(
 		p.setOpacity(alpha);
 		p.drawPixmap(0, y, image);
 	};
+	// The live controls have already painted underneath us. Replace their
+	// pixels (including alpha on Mica) before drawing the moving text once.
+	p.setCompositionMode(QPainter::CompositionMode_Source);
 	// Crop the taller panel at its moving edge instead of stretching its contents.
 	if (from.background.height() >= to.background.height()) {
 		drawBase(from.background, 1.);
@@ -91,6 +94,7 @@ void PaintPanel(
 		drawBase(to.background, 1.);
 		drawBase(from.background, 1. - progress);
 	}
+	p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 	const auto draw = [&](
 			const ChatPanel::Part &part,
 			QPoint position,
@@ -346,8 +350,11 @@ void ChatTransition::replace(
 		const auto fade = std::min(1., elapsed / kDisappearDuration);
 		const auto top = anim::interpolate(from.top, to.top, progress);
 		const auto bottom = anim::interpolate(from.bottom, to.bottom, progress);
+		// Replace the live controls even if the wallpaper itself is translucent.
+		p.setCompositionMode(QPainter::CompositionMode_Source);
 		p.drawPixmap(0, from.top, above);
 		p.drawPixmap(0, to.bottom, below);
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		if (fade < 1.) {
 			p.setOpacity(1. - anim::easeOutQuint(1., fade));
 			p.drawPixmap(0, from.top, from.image);

@@ -3757,6 +3757,8 @@ void HistoryWidget::showHistory(
 	_mediaEditManager.cancel();
 	_membersDropdownShowTimer.cancel();
 	_scroll->takeWidget<HistoryInner>().destroy();
+	// The same section, title bar and composer can be reused by the next peer.
+	invalidateBlurBackdrop();
 
 	clearInlineBot();
 
@@ -3885,21 +3887,16 @@ void HistoryWidget::showHistory(
 			return HistoryView::BlurEffectsEnabled(this)
 				&& (_list->viewByItem(request.view->data()) == request.view);
 		}) | rpl::on_next([=](Data::RequestViewRepaint request) {
-			const auto dirty = QRect(
-				0,
-				_list->itemTop(request.view),
-				width(),
-				request.view->height());
-			auto cached = false;
+			const auto itemTop = _list->itemTop(request.view);
+			const auto dirty = request.rect.isNull()
+				? QRect(0, itemTop, width(), request.view->height())
+				: request.rect.translated(0, itemTop);
 			for (auto &cache : _blurContentCache) {
-				if (cache.intersects(dirty)) {
-					cache.invalidate();
-					cached = true;
-				}
+				cache.markDirty(dirty);
 			}
-			const auto padding = st::topBarBlurRadius;
+			const auto padding = 2 * st::topBarBlurRadius;
 			const auto local = dirty.translated(0, _scroll->y() - _scroll->scrollTop());
-			if (cached || local.intersects(QRect(0, 0, width(), _scroll->y())
+			if (local.intersects(QRect(0, 0, width(), _scroll->y())
 					.adjusted(0, -padding, 0, padding))
 				|| local.intersects(fieldBackgroundRect()
 					.adjusted(0, -padding, 0, padding))) {
@@ -13010,10 +13007,10 @@ void HistoryWidget::paintComposeBackground(Painter &p, QRect area) {
 		HistoryView::PaintBlurBackdrop(
 			p,
 			area,
-			_composeBlurBackdrop.image,
+			_composeBlurBackdrop,
 			st::historyReplyBg->c,
 			-1.f,
-			_composeBlurBackdrop.blurred ? 0.f : strength,
+			strength,
 			&_composeBlurRaster);
 	}
 }

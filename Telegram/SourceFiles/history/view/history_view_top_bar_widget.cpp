@@ -658,14 +658,13 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
 	if (BlurEffectsEnabled(this) && _blurBackdrop) {
-		auto backdrop = _blurBackdrop();
 		PaintBlurBackdrop(
 			p,
 			rect(),
-			std::move(backdrop.image),
+			_blurBackdrop(),
 			st::topBarBg->c,
 			-1.f,
-			backdrop.blurred ? 0.f : 1.f,
+			1.f,
 			&_blurRaster);
 	}
 	if (!_grabbingPanel) {
