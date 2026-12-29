@@ -5258,8 +5258,8 @@ ChatSnapshot ChatWidget::grabForChatSwitch(ChatCapture mode) {
 		this,
 		_scroll.get(),
 		_topBar.data(),
-		[this](QRect area) {
-			return _composeControls->grabPanel(this, area);
+		[this, mode](QRect area) {
+			return _composeControls->grabPanel(this, area, mode == ChatCapture::Incoming);
 		});
 }
 

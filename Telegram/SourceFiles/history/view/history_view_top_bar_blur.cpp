@@ -24,6 +24,7 @@
 #include "platform/win/main_window_win.h"
 #endif
 
+#include <QtCore/QScopedValueRollback>
 #include <QtCore/QVariant>
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
@@ -1090,7 +1091,37 @@ void BlurBackground::blurLayer(QImage image) {
 }
 #endif // Q_OS_WIN
 
+void BlurBackground::captureForeground(Fn<void()> capture) {
+	const auto guard = QScopedValueRollback(_capturingForeground, true);
+	capture();
+}
+
+void BlurBackground::paintPanelBackdrop(Painter &p, QRect area) {
+	const auto strength = _radiusStrength ? _radiusStrength() : 1.f;
+#ifdef Q_OS_WIN
+	if (strength <= 0.f && Platform::MicaBackdropActive(_target)) {
+		return;
+	}
+#endif
+	if (!_raster.isNull() && _rasterStrength == strength
+		&& _raster.deviceIndependentSize().toSize() == area.size()) {
+		p.drawImage(area.topLeft(), _raster);
+		return;
+	}
+	if (_frame.image.isNull()) {
+		_frame = _backdrop();
+	}
+	PaintBlurBackdrop(p, area, _frame, _tint(), _tintOpacity, strength);
+}
+
 void BlurBackground::paint() {
+	if (_capturingForeground) {
+		// Isolate the composer children from the section wallpaper below.
+		auto p = QPainter(_target);
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.fillRect(_target->rect(), Qt::transparent);
+		return;
+	}
 #ifdef Q_OS_WIN
 	const auto mica = Platform::MicaBackdropActive(_target);
 	if (_radiusStrength && mica

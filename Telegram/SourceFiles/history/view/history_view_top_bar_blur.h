@@ -201,6 +201,8 @@ public:
 	void refresh();
 	[[nodiscard]] bool refreshing() const { return _refreshing; }
 	void setRadiusStrength(Fn<float()> strength);
+	void captureForeground(Fn<void()> capture);
+	void paintPanelBackdrop(Painter &p, QRect area);
 
 private:
 	void paint();
@@ -219,6 +221,7 @@ private:
 	QImage _raster;
 	uint64 _generation = 0;
 	bool _refreshing = false;
+	bool _capturingForeground = false;
 	qint64 _surfaceImageKey = 0;
 	QColor _surfaceTint;
 	float64 _surfaceOpacity = -1.;

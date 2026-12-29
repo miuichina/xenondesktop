@@ -89,7 +89,25 @@ void PaintPanel(
 	// pixels (including alpha on Mica) before drawing the moving text once.
 	p.setCompositionMode(QPainter::CompositionMode_Source);
 	// Crop the taller panel at its moving edge instead of stretching its contents.
-	if (from.background.height() >= to.background.height()) {
+	if (to.paintBackdrop) {
+		// The incoming background is already live, including the part behind
+		// a growing reply. Only the controls are in the incoming snapshot.
+		const auto y = area.bottom() + 1
+			- to.background.deviceIndependentSize().toSize().height();
+		if (y > area.y()) {
+			p.save();
+			p.setClipRect(0, area.y(), area.width(), y - area.y(), Qt::IntersectClip);
+			drawBase(from.background, 1.);
+			p.restore();
+		}
+		p.save();
+		p.setClipRect(0, y, area.width(), area.bottom() + 1 - y, Qt::IntersectClip);
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		drawBase(to.background, 1.);
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		drawBase(from.background, 1. - progress);
+		p.restore();
+	} else if (from.background.height() >= to.background.height()) {
 		drawBase(from.background, 1.);
 		drawBase(to.background, progress);
 	} else {
@@ -297,12 +315,12 @@ void ChatTransition::showOverlay(
 		not_null<Ui::RpWidget*> parent,
 		QRect geometry,
 		crl::time duration,
-		Fn<void(QPainter&, float64)> paint) {
+		Fn<void(Painter&, float64)> paint) {
 	_outgoing = std::make_unique<Ui::RpWidget>(parent);
 	_outgoing->setAttribute(Qt::WA_TransparentForMouseEvents);
 	_outgoing->setGeometry(geometry);
 	_outgoing->paintRequest() | rpl::on_next([this, paint = std::move(paint)] {
-		auto p = QPainter(_outgoing.get());
+		auto p = Painter(_outgoing.get());
 		paint(p, _overlayTime.value(1.));
 	}, _outgoing->lifetime());
 	_overlayTime.start([this](float64 time) {
@@ -335,7 +353,9 @@ void ChatTransition::replace(
 	const auto size = section->size();
 	// Cover the final controls where the new panel is still growing.
 	const auto above = WallpaperStrip(theme, size, previous.top, current.top);
-	const auto below = WallpaperStrip(theme, size, current.bottom, previous.bottom);
+	const auto below = current.footer.paintBackdrop
+		? QPixmap()
+		: WallpaperStrip(theme, size, current.bottom, previous.bottom);
 	showOverlay(section, section->rect(), duration, [
 		duration,
 		size,
@@ -343,7 +363,7 @@ void ChatTransition::replace(
 		below,
 		from = std::move(previous),
 		to = std::move(current)
-	](QPainter &p, float64 time) {
+	](Painter &p, float64 time) {
 		const auto elapsed = time * duration;
 		const auto progress = anim::easeOutQuint(1.,
 			std::min(1., elapsed / kSwitchDuration));
@@ -355,12 +375,24 @@ void ChatTransition::replace(
 		// Replace the live controls even if the wallpaper itself is translucent.
 		p.setCompositionMode(QPainter::CompositionMode_Source);
 		p.drawPixmap(0, from.top, above);
-		p.drawPixmap(0, to.bottom, below);
+		if (to.footer.paintBackdrop) {
+			p.save();
+			const auto area = QRect(0, to.bottom, size.width(), size.height() - to.bottom);
+			p.setClipRect(area, Qt::IntersectClip);
+			p.fillRect(area, Qt::transparent);
+			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+			to.footer.paintBackdrop(p);
+			p.restore();
+		} else {
+			p.drawPixmap(0, to.bottom, below);
+		}
 		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		if (fade < 1.) {
+			p.save();
+			p.setClipRect(0, top, size.width(), bottom - top, Qt::IntersectClip);
 			p.setOpacity(1. - anim::easeOutQuint(1., fade));
 			p.drawPixmap(0, from.top, from.image);
-			p.setOpacity(1.);
+			p.restore();
 		}
 		PaintPanel(p, { 0, 0, size.width(), top },
 			false, from.header, to.header, progress, status);
@@ -382,7 +414,7 @@ void ChatTransition::close(
 	const auto geometry = previous.geometry;
 	showOverlay(parent, geometry, kDisappearDuration, [
 		from = std::move(previous)
-	](QPainter &p, float64 time) {
+	](Painter &p, float64 time) {
 		const auto progress = anim::easeOutQuint(1., time);
 		const auto width = from.geometry.width();
 		const auto height = from.geometry.height();

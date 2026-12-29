@@ -7039,15 +7039,25 @@ HistoryView::ChatSnapshot HistoryWidget::grabForChatSwitch(
 		this,
 		_scroll.data(),
 		_topBar.data(),
-		[this](QRect area) {
+		[this, mode](QRect area) {
 			const auto guard = QScopedValueRollback(_grabbingField, _field->isVisible());
-			return HistoryView::ChatPanel::Grab(this, area, _field, {
+			const auto live = (mode == HistoryView::ChatCapture::Incoming)
+				&& _grabbingField && HistoryView::BlurEffectsEnabled(this)
+				&& !isSearching() && !isRecording() && fieldBackgroundRect() == area;
+			const auto content = QScopedValueRollback(_grabbingFieldContent, live);
+			auto result = HistoryView::ChatPanel::Grab(this, area, _field, {
 				_attachToggle, _replaceMedia, _sendAs, _tabbedSelectorToggle,
 				_botKeyboardShow, _botKeyboardHide, _botCommandStart,
 				_toggleSuggestPost, _giftToUser, _silent, _scheduled,
 				_send.get(), _sendAsFile, _aiButton, _expand, _discardRichDraft,
 				_botMenu.get(),
 			});
+			if (live) {
+				result.paintBackdrop = [this, area](Painter &p) {
+					paintComposeBackground(p, area);
+				};
+			}
+			return result;
 		});
 }
 
@@ -7057,6 +7067,9 @@ void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
 		_list->update();
 	}
 	if (!previous.geometry.isEmpty()) {
+		// Set the field's transparent style before the snapshot suppresses
+		// normal blur updates. The previous chat may have had a different bar.
+		updateComposeBlur();
 		_opening.replace(
 			this,
 			std::move(previous),
@@ -13123,11 +13136,13 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 		updateListSize();
 	}
 
-	Window::SectionWidget::PaintBackground(
-		controller(),
-		controller()->currentChatTheme(),
-		this,
-		e->rect());
+	if (!_grabbingFieldContent) {
+		Window::SectionWidget::PaintBackground(
+			controller(),
+			controller()->currentChatTheme(),
+			this,
+			e->rect());
+	}
 
 	const auto clip = e->rect();
 	const auto composeArea = fieldBackgroundRect();
@@ -13147,7 +13162,7 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			|| _suggestOptions) {
 			if (!isSearching()) {
 				if (!_composeBlurSurface || _composeBlurSurface->rpWidget()->isHidden()) {
-					drawField(p, clip);
+					drawField(p, clip, !_grabbingFieldContent);
 				}
 			}
 		}

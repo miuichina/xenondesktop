@@ -812,7 +812,12 @@ void InitMessageFieldFade(
 		const style::color &bg) {
 	class Fade final : public Ui::RpWidget {
 	public:
-		using Ui::RpWidget::RpWidget;
+		Fade(not_null<Ui::InputField*> field, bool bottom)
+		: RpWidget(field)
+		, _field(field)
+		, _bottom(bottom) {
+			hide();
+		}
 
 		void setFade(QPixmap &&fade) {
 			_fade = std::move(fade);
@@ -824,16 +829,26 @@ void InitMessageFieldFade(
 
 	private:
 		void paintEvent(QPaintEvent *event) override {
+			// A chat switch can grab the field before the queued scroll
+			// check runs. Don't bake stale scroll fades into the snapshot.
+			const auto scroll = _field->scrollTop().current();
+			const auto descent = _field->st().style.font->descent;
+			if (_field->getTextWithTags().text.isEmpty()
+				|| (_bottom ? scroll + descent >= _field->scrollTopMax() : !scroll)) {
+				return;
+			}
 			auto p = QPainter(this);
 			p.drawTiledPixmap(rect(), _fade);
 		}
 
+		const not_null<Ui::InputField*> _field;
+		const bool _bottom;
 		QPixmap _fade;
 
 	};
 
-	const auto topFade = Ui::CreateChild<Fade>(field.get());
-	const auto bottomFade = Ui::CreateChild<Fade>(field.get());
+	const auto topFade = Ui::CreateChild<Fade>(field.get(), false);
+	const auto bottomFade = Ui::CreateChild<Fade>(field.get(), true);
 
 	const auto generateFade = [=] {
 		const auto size = QSize(1, st::historyComposeFieldFadeHeight);

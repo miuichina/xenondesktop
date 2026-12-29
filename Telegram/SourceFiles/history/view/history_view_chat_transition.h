@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QImage>
 #include <QtGui/QPixmap>
 
+class Painter;
+
 namespace Ui {
 class ChatTheme;
 class InputField;
@@ -46,6 +48,7 @@ struct ChatPanel {
 		std::initializer_list<QWidget*> buttons);
 
 	QPixmap background;
+	Fn<void(Painter&)> paintBackdrop;
 	Part text;
 	int lineHeight = 0;
 	QRect statusRect;
@@ -90,7 +93,7 @@ private:
 		not_null<Ui::RpWidget*> parent,
 		QRect geometry,
 		crl::time duration,
-		Fn<void(QPainter&, float64)> paint);
+		Fn<void(Painter&, float64)> paint);
 
 	crl::time _started = 0;
 	std::unique_ptr<Ui::RpWidget> _outgoing;

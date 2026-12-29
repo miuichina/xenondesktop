@@ -1869,14 +1869,29 @@ int ComposeControls::heightCurrent() const {
 		: _wrap->height();
 }
 
-ChatPanel ComposeControls::grabPanel(not_null<QWidget*> section, QRect area) {
-	return ChatPanel::Grab(section, area, _field, {
-		_attachToggle, _replaceMedia.get(), _sendAs.get(), _tabbedSelectorToggle,
-		_botKeyboardShow.get(), _botKeyboardHide.get(), _botCommandStart,
-		_toggleSuggestPost.get(), _giftToUser.get(), _silent.get(), _scheduled.get(),
-		_send.get(), _sendAsFile, _aiButton, _expand, _discardRichDraft,
-		_botMenu.get(), _editStars, _like, _commentsShown,
-	});
+ChatPanel ComposeControls::grabPanel(
+		not_null<QWidget*> section,
+		QRect area,
+		bool incoming) {
+	const auto capture = [&] {
+		return ChatPanel::Grab(section, area, _field, {
+			_attachToggle, _replaceMedia.get(), _sendAs.get(), _tabbedSelectorToggle,
+			_botKeyboardShow.get(), _botKeyboardHide.get(), _botCommandStart,
+			_toggleSuggestPost.get(), _giftToUser.get(), _silent.get(), _scheduled.get(),
+			_send.get(), _sendAsFile, _aiButton, _expand, _discardRichDraft,
+			_botMenu.get(), _editStars, _like, _commentsShown,
+		});
+	};
+	if (!incoming || !_blur || !BlurEffectsEnabled(_wrap.get())
+		|| !_field->isVisible() || _wrap->geometry() != area) {
+		return capture();
+	}
+	auto result = ChatPanel();
+	_blur->captureForeground([&] { result = capture(); });
+	result.paintBackdrop = [this, area](Painter &p) {
+		_blur->paintPanelBackdrop(p, area);
+	};
+	return result;
 }
 
 int ComposeControls::fieldHeightCurrent() const {

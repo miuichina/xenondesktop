@@ -207,7 +207,10 @@ public:
 	[[nodiscard]] rpl::producer<int> height() const;
 	[[nodiscard]] int heightCurrent() const;
 	[[nodiscard]] int fieldHeightCurrent() const;
-	[[nodiscard]] ChatPanel grabPanel(not_null<QWidget*> section, QRect area);
+	[[nodiscard]] ChatPanel grabPanel(
+		not_null<QWidget*> section,
+		QRect area,
+		bool incoming);
 	[[nodiscard]] bool fieldHeaderShownCurrent() const;
 	void setFieldMaxHeight(int height);
 
