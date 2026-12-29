@@ -755,13 +755,14 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 				activeOwnPlaying->frozenStatusText = QString();
 			}
 
+			// Advance first so partial repaints sample the same frame.
+			if (!paused) {
+				streamed->markFrameShown();
+			}
 			const auto frame = streamed->frameWithInfo(request);
 			p.drawImage(rthumb, frame.image);
 			if (_seeking) {
 				_seekLastFrame = frame.image;
-			}
-			if (!paused) {
-				streamed->markFrameShown();
 			}
 		}
 	} else if (!_seekLastFrame.isNull()
@@ -1886,12 +1887,12 @@ void Gif::drawGrouped(
 				activeOwnPlaying->frozenFrame = QImage();
 				activeOwnPlaying->frozenStatusText = QString();
 			}
-			p.drawImage(geometry, streamed->frame(request));
 			const auto paused = context.paused
 				|| (autoplayUnderCursor() && !underCursor(!_smallGroupPart));
 			if (!paused) {
 				streamed->markFrameShown();
 			}
+			p.drawImage(geometry, streamed->frame(request));
 		}
 	} else if (!fullHiddenBySpoiler) {
 		validateGroupedCache(geometry, rounding, cacheKey, cache);

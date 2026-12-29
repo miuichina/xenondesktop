@@ -1604,6 +1604,11 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	auto clip = e->rect();
 
 	auto context = preparePaintContext(clip);
+	if (_widget->_updateHistoryItems.isActive()
+		&& (e->region().rectCount() > 1 || !clip.contains(context.area))) {
+		// Scroll deferred the media repaint. Keep its frame on partial updates.
+		context.paused = true;
+	}
 	context.gestureHorizontal = _gestureHorizontal;
 	context.highlightPathCache = &_highlightPathCache;
 	_pathGradient->startFrame(
