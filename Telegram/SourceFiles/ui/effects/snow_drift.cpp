@@ -23,10 +23,9 @@ namespace {
 constexpr auto kStep = 3.;
 constexpr auto kDepth = 48.;
 constexpr auto kMaxDepth = 112.;
-constexpr auto kMaxRadius = 42.;
+constexpr auto kGrowthScale = 42.;
 constexpr auto kMinRadius = 5.;
 constexpr auto kGrowth = .092;
-constexpr auto kBreakDistance = 16.;
 constexpr auto kMarkLifetime = 20.;
 constexpr auto kSlideDuration = 1.8;
 constexpr auto kSlideRadius = 20.;
@@ -42,6 +41,18 @@ constexpr auto kTrackRadius = 17.;
 
 [[nodiscard]] double Square(double value) {
 	return value * value;
+}
+
+// Use the same snow cost for dragging, rolling and picking up a ball again.
+[[nodiscard]] double SnowForRadius(double radius) {
+	const auto area = Square(radius);
+	return area * (1. + area / (4. * Square(kGrowthScale))) / kGrowth;
+}
+
+[[nodiscard]] double RadiusForSnow(double snow) {
+	const auto area = snow * kGrowth;
+	const auto cost = 1. + std::sqrt(1. + area / Square(kGrowthScale));
+	return std::sqrt(2. * area / cost);
 }
 
 [[nodiscard]] QPointF Limited(QPointF velocity) {
@@ -460,7 +471,6 @@ void SnowDrift::stopRolling() {
 	}
 	_rolling = nullptr;
 	_collected = 0.;
-	_overroll = 0.;
 	_direction = 0;
 }
 
@@ -490,7 +500,7 @@ void SnowDrift::resumeRolling(QPointF from, QPointF to) {
 	if (_rolling) {
 		_rolling->velocity = QPointF();
 		_rolling->growingTo = std::max(_rolling->growingTo, _rolling->radius());
-		_collected = Square(_rolling->growingTo) / kGrowth;
+		_collected = SnowForRadius(_rolling->growingTo);
 	}
 }
 
@@ -536,25 +546,13 @@ void SnowDrift::dragBall(QPointF to) {
 		return;
 	}
 	const auto distance = std::abs(to.x() - from.x());
-	if (radius >= kMaxRadius) {
-		_overroll += distance;
-		if (_overroll >= kBreakDistance) {
-			collapse(*_held);
-			_held = nullptr;
-			_tracking = false;
-			setCursor(Qt::OpenHandCursor);
-		}
-		return;
-	}
-	const auto area = Square(std::max(radius, _held->growingTo));
-	_held->growingTo = std::min(kMaxRadius, std::sqrt(
-		area + kGrowth * std::min(cut, distance * 24.)));
+	const auto snow = SnowForRadius(std::max(radius, _held->growingTo));
+	_held->growingTo = RadiusForSnow(snow + std::min(cut, distance * 24.));
 }
 
 void SnowDrift::sweep(QPointF from, QPointF to) {
 	const auto dx = to.x() - from.x();
 	if (std::min(from.y(), to.y()) > kOverhang
-		|| std::max(from.y(), to.y()) < -kMaxDepth - kMaxRadius
 		|| std::abs(dx) > 250.) {
 		stopRolling();
 		return;
@@ -597,14 +595,6 @@ void SnowDrift::sweep(QPointF from, QPointF to) {
 		return;
 	}
 	if (dx * _direction > .1) {
-		if (_rolling && _rolling->radius() >= kMaxRadius) {
-			_overroll += std::abs(dx);
-			if (_overroll >= kBreakDistance) {
-				collapse(*_rolling);
-				stopRolling();
-				return;
-			}
-		}
 		_collected += std::min(cut, std::abs(dx) * 24.);
 		_idle = 0.;
 	}
@@ -614,7 +604,7 @@ void SnowDrift::sweep(QPointF from, QPointF to) {
 		_rolling->position = QPointF(to.x(), -depth(to.x()));
 	}
 	if (_rolling) {
-		_rolling->growingTo = std::min(kMaxRadius, std::sqrt(_collected * kGrowth));
+		_rolling->growingTo = RadiusForSnow(_collected);
 	}
 }
 
@@ -667,7 +657,7 @@ void SnowDrift::simulate(double dt) {
 			if (cut > 0.) {
 				const auto distance = std::abs(stack.position.x() - from.x());
 				_collected += std::min(cut, distance * 24.);
-				stack.growingTo = std::min(kMaxRadius, std::sqrt(_collected * kGrowth));
+				stack.growingTo = RadiusForSnow(_collected);
 			}
 			if (stack.position.x() < 0. || stack.position.x() > _width) {
 				stopRolling();
@@ -718,8 +708,11 @@ void SnowDrift::simulate(double dt) {
 		}
 	}
 	_stacks.remove_if([&](const Stack &stack) {
-		return &stack != _held && &stack != _rolling
-			&& (!stack.size || stack.position.y() > 3. * kMaxRadius);
+		if (&stack == _held || &stack == _rolling) {
+			return false;
+		}
+		const auto top = stack.size - 1;
+		return !stack.size || stack.center(top).y() - stack.radii[top] > kOverhang;
 	});
 }
 

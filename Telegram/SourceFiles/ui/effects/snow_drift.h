@@ -143,7 +143,6 @@ private:
 	Stack *_rolling = nullptr;
 	QPointF _rollPoint;
 	double _collected = 0.;
-	double _overroll = 0.;
 	double _idle = 0.;
 	int _direction = 0;
 	QPointF _offset;
