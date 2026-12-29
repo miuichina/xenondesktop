@@ -33,7 +33,7 @@ public:
 	void paint(QPainter &p, const QRectF &rect, crl::time openingStarted);
 	void setBrush(QBrush brush);
 	void setClaude(bool enabled);
-	void setCount(int count);
+	void setDensity(int density);
 
 private:
 	struct Particle {
@@ -57,6 +57,7 @@ private:
 	QImage _sprite;
 	QColor _color;
 	bool _claude = false;
+	int _density = 0;
 	std::optional<QPointF> _lastCursor;
 	std::vector<Particle> _particles;
 	crl::time _lastFrame = 0;

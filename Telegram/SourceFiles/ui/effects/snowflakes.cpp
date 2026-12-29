@@ -23,6 +23,17 @@ namespace {
 
 constexpr auto kSnowRevealDuration = crl::time(500);
 constexpr auto kFlakeFadeDuration = crl::time(100);
+constexpr auto kReferenceArea = 640. * 414.;
+constexpr auto kMaxSeparateUpdates = 512;
+
+[[nodiscard]] int ParticleCount(int density, QSizeF size, float64 scale) {
+	if (size.isEmpty() || density <= 0) {
+		return 0;
+	}
+	const auto area = size.width() * size.height() / (scale * scale);
+	return std::max(1, int(std::round(density * area / kReferenceArea)));
+}
+
 
 struct Wind {
 	QPointF from;
@@ -164,8 +175,8 @@ void SetupSnowflakes(
 			snow->setClaude(Core::XenonChatSettings::ClaudeSnow.value());
 		}, *active);
 		Core::XenonChatSettings::SnowflakeCountValue(
-		) | rpl::on_next([=](int count) {
-			snow->setCount(count);
+		) | rpl::on_next([=](int density) {
+			snow->setDensity(density);
 			widget->update();
 		}, *active);
 		rpl::single() | rpl::then(
@@ -197,7 +208,7 @@ Snowflakes::Snowflakes(
 		if (Core::XenonChatSettings::SnowAccumulation.value() && canAccumulate()) {
 			_drift->advance(
 				std::min(dt, crl::time(100)) / 1000.,
-				int(_particles.size()));
+				_density);
 		} else {
 			_drift->clear();
 		}
@@ -216,19 +227,12 @@ void Snowflakes::setClaude(bool enabled) {
 	}
 	_claude = enabled;
 	_lastCursor.reset();
-	const auto count = int(_particles.size());
 	_particles.clear();
-	setCount(count);
 	_canvas->update();
 }
 
-void Snowflakes::setCount(int count) {
-	const auto previous = int(_particles.size());
-	_particles.resize(count);
-	const auto now = crl::now();
-	for (auto i = previous; i < count; ++i) {
-		_particles[i] = createParticle(now, true);
-	}
+void Snowflakes::setDensity(int density) {
+	_density = density;
 }
 
 Snowflakes::Particle Snowflakes::createParticle(
@@ -278,18 +282,32 @@ void Snowflakes::paint(
 		? std::min(now - _lastPaint, crl::time(100)) / 1000.
 		: 0.;
 	_lastPaint = now;
-	if (rect.isEmpty()) {
+	const auto count = ParticleCount(_density, rect.size(), scale);
+	const auto previous = int(_particles.size());
+	if (previous != count) {
+		_particles.resize(count);
+		for (auto i = previous; i < count; ++i) {
+			_particles[i] = createParticle(now, true);
+		}
+	}
+	if (!count) {
 		return;
 	}
 	const auto opening = openingStarted
 		&& (now - openingStarted < kSnowRevealDuration);
-	if (opening && _openingStarted != openingStarted) {
+	if (opening && (_openingStarted != openingStarted || previous < count)) {
+		const auto first = (_openingStarted == openingStarted) ? previous : 0;
 		_openingStarted = openingStarted;
 		const auto random = QRandomGenerator::global();
-		for (auto &particle : _particles) {
-			particle.revealDelay = random->bounded(
+		for (auto i = first; i != count; ++i) {
+			_particles[i].revealDelay = random->bounded(
 				int(kSnowRevealDuration - kFlakeFadeDuration) + 1);
 		}
+	}
+	// Avoid building a region of thousands of individual rectangles every frame.
+	const auto fullUpdate = count > kMaxSeparateUpdates;
+	if (fullUpdate) {
+		_regionToUpdate = rect.toAlignedRect();
 	}
 	const auto wind = _claude ? CursorWind(_canvas, _lastCursor, scale) : Wind();
 	const auto elapsed = dt / .34;
@@ -340,10 +358,12 @@ void Snowflakes::paint(
 			const auto fade = particle.lands ? 1. : (1. - progress) * 5.;
 			alpha = std::min({ 1., progress * 10., fade });
 		}
-		const auto margin = 2 + int(std::ceil(
-			particle.velocity.manhattanLength() * .04));
-		_regionToUpdate |= target.toAlignedRect().adjusted(
-			-margin, -margin, margin, margin);
+		if (!fullUpdate) {
+			const auto margin = 2 + int(std::ceil(
+				particle.velocity.manhattanLength() * .04));
+			_regionToUpdate |= target.toAlignedRect().adjusted(
+				-margin, -margin, margin, margin);
+		}
 		if (opening) {
 			const auto age = now - openingStarted - particle.revealDelay;
 			if (age <= 0) {

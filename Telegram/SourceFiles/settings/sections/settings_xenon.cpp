@@ -279,7 +279,7 @@ const auto kMeta = BuildHelper({
 				true);
 			const auto slider = control.slider;
 			const auto label = control.label;
-			slider->setAccessibleName(u"Snowflake count"_q);
+			slider->setAccessibleName(u"Snow density"_q);
 			slider->setPseudoDiscrete(
 				kMaxSnowflakes,
 				[](int index) { return index + 1; },
