@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "boxes/about_box.h"
 #include "core/application.h"
+#include "core/version.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_peer_values.h"
 #include "data/data_thread.h"
@@ -94,7 +95,7 @@ VersionRow::VersionRow(
 , _controller(base::make_weak(controller))
 , _thread(base::make_weak(destination.thread))
 , _rootId(destination.repliesRootId) {
-	const auto name = u"Telegram Desktop"_q;
+	const auto name = AppDisplayName.utf16();
 	const auto parts = VersionDetails();
 	const auto details = parts.join(u" \u00B7 "_q);
 	_description = name

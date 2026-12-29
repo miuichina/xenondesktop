@@ -17,6 +17,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #define TDESKTOP_ALPHA_VERSION (0ULL)
 #endif // TDESKTOP_ALLOW_CLOSED_ALPHA
 
+constexpr auto AppDisplayName = "Xenon Desktop"_cs;
+constexpr auto AppSourceUrl = "https://github.com/miuichina/xenondesktop"_cs;
+constexpr auto AppReleasesUrl = "https://github.com/miuichina/xenondesktop/releases"_cs;
+
 // used in Updater.cpp and Setup.iss for Windows
 constexpr auto AppId = "{53F49750-6209-4FBF-9CA8-7A333C87D1ED}"_cs;
 constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;

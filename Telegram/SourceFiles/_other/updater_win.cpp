@@ -414,7 +414,7 @@ bool update() {
 			} while (copyTries < 100);
 			if (!copyResult) {
 				const auto error = FormatUpdateError(
-					L"Failed to update Telegram :(\nCould not copy:\n"
+					L"Failed to update Xenon Desktop.\nCould not copy:\n"
 						+ fname + L"\nTo:\n" + tofname,
 					errorCode);
 				writeLog(error);
@@ -763,7 +763,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 						processCreated);
 					if (error != ERROR_SUCCESS) {
 						writeLog(FormatUpdateError(
-							L"Could not finish closing Telegram; continuing with copy retries.",
+							L"Could not finish closing Xenon Desktop. Retrying the copy.",
 							error));
 					}
 				}

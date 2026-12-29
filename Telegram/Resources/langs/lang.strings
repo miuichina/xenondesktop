@@ -28,10 +28,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 "lng_disable_notifications_from_tray" = "Disable notifications";
 "lng_enable_notifications_from_tray" = "Enable notifications";
-"lng_open_from_tray" = "Open Telegram";
+"lng_open_from_tray" = "Open Xenon Desktop";
 "lng_minimize_to_tray" = "Minimize to Tray";
-"lng_quit_from_tray" = "Quit Telegram";
-"lng_tray_icon_text" = "Telegram is still running here,\nyou can change this in Settings.\nIf it disappears from the tray,\nyou can drag it back from the hidden icons.";
+"lng_quit_from_tray" = "Quit Xenon Desktop";
+"lng_tray_icon_text" = "Xenon Desktop is still running here,\nyou can change this in Settings.\nIf it disappears from the tray,\nyou can drag it back from the hidden icons.";
 
 // For lng_month_year or plain month name.
 "lng_month1" = "January";
@@ -317,7 +317,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_flood_error" = "Too many tries. Please try again later.";
 "lng_edit_error" = "You can't edit this message.";
 "lng_error_phone_flood" = "Sorry, you have deleted and re-created your account too many times recently. Please wait for a few days before signing up again.";
-"lng_error_start_minimized_passcoded" = "You have set a local passcode, so Telegram Desktop can't be launched minimized; it will ask you to enter your passcode before it can start working.";
+"lng_error_start_minimized_passcoded" = "You have set a local passcode, so Xenon Desktop can't be launched minimized; it will ask you to enter your passcode before it can start working.";
 "lng_error_public_groups_denied" = "Unfortunately, you are banned from participating in public groups.\n{more_info}";
 "lng_error_cant_add_member" = "Sorry, you can't add the bot to this group. Ask a group admin to do it.";
 "lng_error_cant_add_bot" = "Sorry, this bot can't be added to groups.";
@@ -359,7 +359,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_proxy_box_username" = "Username";
 "lng_proxy_box_password" = "Password";
 "lng_proxy_invalid" = "The proxy link is invalid.";
-"lng_proxy_unsupported" = "Your Telegram Desktop version doesn't support this proxy type or the proxy link is invalid. Please update Telegram Desktop to the latest version.";
+"lng_proxy_unsupported" = "Your Xenon Desktop version doesn't support this proxy type or the proxy link is invalid. Please update Xenon Desktop to the latest version.";
 "lng_proxy_incorrect_secret" = "This proxy link uses invalid **secret** parameter. Please contact the proxy provider and ask him to update MTProxy source code and configure it with a correct **secret** value. Then let him provide a new link.";
 "lng_proxy_check_ip_warning_title" = "Warning";
 "lng_proxy_check_ip_warning" = "This will expose your IP address to the admin of the proxy server.";
@@ -408,7 +408,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_edit_caption_attach" = "Sorry, you can't attach new media while editing a message.";
 "lng_edit_caption_voice" = "Sorry, you can't edit messages when you have an unsent voice message.";
 
-"lng_intro_about" = "Welcome to the official Telegram Desktop app.\nIt's fast and secure.";
+"lng_xenon_intro_about" = "An independent desktop app for Telegram.";
 "lng_start_msgs" = "Start Messaging";
 
 "lng_intro_next" = "Next";
@@ -501,7 +501,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_forum_all_messages" = "All Messages";
 "lng_forum_create_new_topic" = "Create New Thread";
 "lng_dlg_search_for_messages" = "Search for messages";
-"lng_update_telegram" = "Update Telegram";
+"lng_update_telegram" = "Update Xenon Desktop";
 "lng_dlg_search_in" = "Search messages in";
 "lng_dlg_search_from" = "From: {user}";
 "lng_chat_menu" = "Chat menu";
@@ -681,7 +681,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_languages_custom" = "Custom lang pack";
 "lng_languages_count#one" = "{count} language";
 "lng_languages_count#other" = "{count} languages";
-"lng_sure_save_language" = "Telegram will restart in order to change the language";
+"lng_sure_save_language" = "Xenon Desktop will restart in order to change the language";
 "lng_settings_update_automatically" = "Update automatically";
 "lng_settings_install_beta" = "Install beta versions";
 "lng_settings_current_version" = "Version {version}";
@@ -703,9 +703,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_title_total_count" = "Total unread count";
 "lng_settings_native_frame" = "Use system window frame";
 "lng_settings_qt_frame" = "Use Qt window frame";
-"lng_settings_auto_start" = "Launch Telegram when system starts";
+"lng_settings_auto_start" = "Launch Xenon Desktop when system starts";
 "lng_settings_start_min" = "Launch minimized";
-"lng_settings_auto_start_disabled_uwp" = "Starting with the system was disabled in Windows Settings.\n\nPlease enable Telegram Desktop in the Startup Apps Settings.";
+"lng_settings_auto_start_disabled_uwp" = "Starting with the system was disabled in Windows Settings.\n\nPlease enable Xenon Desktop in the Startup Apps Settings.";
 "lng_settings_restore_windows" = "Restore last opened windows";
 "lng_restore_windows_question" = "Restore windows?";
 "lng_restore_windows_restore" = "Restore";
@@ -861,17 +861,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_privacy_premium_link" = "Telegram Premium";
 "lng_settings_passcode_disable" = "Disable passcode";
 "lng_settings_passcode_disable_sure" = "Are you sure you want to disable passcode?";
-"lng_settings_passcode_lock_app" = "Lock Telegram with passcode";
+"lng_settings_passcode_lock_app" = "Lock Xenon Desktop with passcode";
 "lng_settings_passcode_wallet_about" = "This passcode protects the wallet keys stored on this device.";
 "lng_settings_passcode_lock_off_wallet" = "Your wallet stays protected by this passcode. Only the launch lock is off.";
 "lng_settings_use_winhello" = "Unlock with Windows Hello";
-"lng_settings_use_winhello_about" = "You need to enter your passcode once before unlocking Telegram with Windows Hello.";
+"lng_settings_use_winhello_about" = "You need to enter your passcode once before unlocking Xenon Desktop with Windows Hello.";
 "lng_settings_use_touchid" = "Unlock with Touch ID";
-"lng_settings_use_touchid_about" = "You need to enter your passcode once before unlocking Telegram with Touch ID.";
+"lng_settings_use_touchid_about" = "You need to enter your passcode once before unlocking Xenon Desktop with Touch ID.";
 "lng_settings_use_applewatch" = "Unlock with Apple Watch";
-"lng_settings_use_applewatch_about" = "You need to enter your passcode once before unlocking Telegram with Apple Watch.";
+"lng_settings_use_applewatch_about" = "You need to enter your passcode once before unlocking Xenon Desktop with Apple Watch.";
 "lng_settings_use_systempwd" = "Unlock with System Password";
-"lng_settings_use_systempwd_about" = "You need to enter your passcode once before unlocking Telegram with System Password.";
+"lng_settings_use_systempwd_about" = "You need to enter your passcode once before unlocking Xenon Desktop with System Password.";
 "lng_settings_password_disable" = "Disable cloud password";
 "lng_settings_password_abort" = "Abort two-step verification setup";
 "lng_settings_about_bio" = "Any details such as age, occupation or city.\nExample: 23 y.o. designer from San Francisco";
@@ -912,9 +912,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_xenon_chat_wallpaper_blur_about" = "Include the chat wallpaper behind blurred headers and bottom panels. When disabled, panels use the theme background and blur messages only. Your chat wallpaper stays unchanged.";
 "lng_settings_xenon_blur_intensity" = "Blur intensity";
 "lng_settings_xenon_wallpaper_backdrop" = "Desktop wallpaper background";
-"lng_settings_xenon_wallpaper_backdrop_about" = "Use your desktop wallpaper behind the interface. Windows behind Telegram are not shown.";
+"lng_settings_xenon_wallpaper_backdrop_about" = "Use your desktop wallpaper behind the interface. Windows behind Xenon Desktop are not shown.";
 "lng_settings_xenon_mica_backdrop" = "Windows Mica background";
-"lng_settings_xenon_mica_backdrop_about" = "Use the Windows Mica background and system title bar. Restart Telegram to apply changes.";
+"lng_settings_xenon_mica_backdrop_about" = "Use the Windows Mica background and system title bar. Restart Xenon Desktop to apply changes.";
 "lng_settings_xenon_wallpaper_blur" = "Wallpaper blur strength";
 "lng_settings_xenon_wallpaper_tint_opacity" = "Wallpaper dimming opacity";
 "lng_settings_xenon_empty" = "Nothing here";
@@ -1243,7 +1243,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_local_storage_device_other" = "Other data";
 "lng_local_storage_device_free" = "Free";
 "lng_local_storage_device_total" = "Total";
-"lng_local_storage_device_usage" = "Telegram uses {percent} of your device storage.";
+"lng_local_storage_device_usage" = "Xenon Desktop uses {percent} of your device storage.";
 "lng_local_storage_clearing_about" = "Please keep this window open while the cache is being cleared.";
 "lng_local_storage_cleared" = "{size} freed on your device!";
 "lng_local_storage_about" = "All media will stay in the Telegram cloud and can be re-downloaded if you need them again.";
@@ -1263,10 +1263,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_enter_first" = "Enter a passcode";
 "lng_passcode_enter_new" = "Enter new passcode";
 "lng_passcode_confirm_new" = "Re-enter new passcode";
-"lng_passcode_about" = "When a local passcode is set, a lock icon appears at the top of your chat list. Click it to lock Telegram Desktop.\n\nNote: if you forget your local passcode, you'll need to log out of Telegram Desktop and log in again.";
+"lng_passcode_about" = "When a local passcode is set, a lock icon appears at the top of your chat list. Click it to lock Xenon Desktop.\n\nNote: if you forget your local passcode, you'll need to log out of Xenon Desktop and log in again.";
 "lng_passcode_about1" = "When a local passcode is set, a lock icon appears at the top of your chat list.";
-"lng_passcode_about2" = "Click it to lock Telegram Desktop.";
-"lng_passcode_about3" = "Note: if you forget your passcode, you'll need to log out of Telegram Desktop and log in again.";
+"lng_passcode_about2" = "Click it to lock Xenon Desktop.";
+"lng_passcode_about3" = "Note: if you forget your passcode, you'll need to log out of Xenon Desktop and log in again.";
 "lng_passcode_differ" = "Passcodes are different";
 "lng_passcode_wrong" = "Wrong passcode";
 "lng_passcode_is_same" = "Passcode was not changed";
@@ -1278,7 +1278,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_touchid" = "You need to enter your passcode\nbefore you can use Touch ID.";
 "lng_passcode_applewatch" = "You need to enter your passcode\nbefore you can use Watch to unlock.";
 "lng_passcode_systempwd" = "You need to enter your passcode\nbefore you can use system password.";
-"lng_passcode_winhello_unlock" = "Telegram wants to unlock with Windows Hello.";
+"lng_passcode_winhello_unlock" = "Xenon Desktop wants to unlock with Windows Hello.";
 "lng_passcode_touchid_unlock" = "unlock";
 "lng_passcode_create_button" = "Save Passcode";
 "lng_passcode_check_button" = "Submit";
@@ -1286,7 +1286,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_create_title" = "Create Local Passcode";
 "lng_passcode_check_title" = "Enter Passcode";
 "lng_passcode_change_title" = "Enter Passcode";
-"lng_passcode_unlock_about" = "Unlock Telegram to continue.";
+"lng_passcode_unlock_about" = "Unlock Xenon Desktop to continue.";
 
 "lng_cloud_password_waiting_code" = "Confirmation code sent to {email}...";
 "lng_cloud_password_confirm" = "Confirm recovery email";
@@ -1358,7 +1358,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_proxy_menu_delete" = "Delete";
 "lng_proxy_menu_restore" = "Restore";
 "lng_proxy_web_open" = "Open browser";
-"lng_proxy_web_fallback" = "The built-in web transport couldn't connect. Telegram will keep retrying it in the background. You can open the proxy page in your browser instead.";
+"lng_proxy_web_fallback" = "The built-in web transport couldn't connect. Xenon Desktop will keep retrying it in the background. You can open the proxy page in your browser instead.";
 "lng_proxy_edit_share" = "Share";
 "lng_proxy_edit_share_qr_box_title" = "Share proxy with QR code";
 "lng_proxy_edit_share_list_button" = "Share Proxy List";
@@ -1412,7 +1412,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_logout_alternatives" = "Alternative options";
 "lng_logout_add_account_about" = "Connect another Telegram account and easily switch between your accounts.";
 "lng_logout_set_passcode" = "Set a Passcode";
-"lng_logout_set_passcode_about" = "Lock Telegram Desktop with a passcode so that others can't open it.";
+"lng_logout_set_passcode_about" = "Lock Xenon Desktop with a passcode so that others can't open it.";
 "lng_logout_clear_cache" = "Clear Cache";
 "lng_logout_clear_cache_about" = "Free up disk space by removing cached media.";
 "lng_logout_contact_support" = "Contact Support";
@@ -1426,7 +1426,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_sure_logout_wallet_rotating#other" = "{count} wallet key changes on this device are not confirmed yet. Their replacement keys are stored only here and Telegram has no backup of them. Continuing destroys them — if a change goes through, only its replacement recovery phrase can restore that wallet.";
 "lng_sure_logout_wallet_unknown" = "If this device holds any Gram wallet keys, continuing destroys them. They can be restored only from a Telegram backup or your recovery phrase.";
 
-"lng_settings_need_restart" = "You need to restart for applying some of the new settings. Restart now?";
+"lng_settings_need_restart" = "Restart Xenon Desktop now to apply the new settings?";
 "lng_settings_restart_now" = "Restart";
 "lng_settings_restart_later" = "Later";
 
@@ -2684,12 +2684,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_sure_delete_selected_days#other" = "{count} selected days";
 
 "lng_message_empty" = "Empty Message";
-"lng_message_unsupported" = "This message is not supported by your version of Telegram. Please update to the latest version in Settings > Advanced, or install it from {link}. If you are already using the latest version, this message might depend on a feature that is not yet implemented.";
+"lng_message_unsupported" = "This version of Xenon Desktop can't display this message. Check for updates in Xenon settings or download the latest version from {link}. If you already have the latest version, this feature may not be supported yet.";
 "lng_unsupported_message_title" = "Unsupported Message";
-"lng_unsupported_message_text" = "Update Telegram to view this message";
+"lng_unsupported_message_text" = "Update Xenon Desktop to view this message";
 "lng_unsupported_message_update" = "Update";
 "lng_unsupported_block_title" = "Unsupported Block";
-"lng_unsupported_block_text" = "Update Telegram to view this part of the message";
+"lng_unsupported_block_text" = "Update Xenon Desktop to view this part of the message";
 "lng_message_not_found" = "Message doesn't exist.";
 
 "lng_duration_minsec_minutes#one" = "{count} min";
@@ -3338,7 +3338,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_cancel_edit_post_yes" = "Yes";
 "lng_cancel_edit_post_no" = "No";
 
-"lng_bot_share_location_unavailable" = "Sorry, location sharing is currently unavailable in Telegram Desktop.";
+"lng_bot_share_location_unavailable" = "Sorry, location sharing is currently unavailable in Xenon Desktop.";
 "lng_bot_share_phone" = "Do you want to share your phone number with this bot?";
 "lng_bot_share_phone_confirm" = "Share";
 "lng_bot_allow_write_title" = "Allow messaging";
@@ -5473,7 +5473,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 "lng_open_this_link" = "Open this link?";
 "lng_open_link" = "Open";
-"lng_open_link_unsupported" = "Telegram can't open this link.";
+"lng_open_link_unsupported" = "Xenon Desktop can't open this link.";
 "lng_open_link_suspicious_chars" = "Highlighted characters are from a different alphabet than the rest of the address.";
 "lng_allow_bot_pass" = "Allow {bot_name} to pass your Telegram name and ID (not your phone number) to the web pages you open via this bot?";
 "lng_allow_bot" = "Allow";
@@ -6296,7 +6296,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_upload_show_file" = "Show file";
 
 "lng_about_version" = "version {version}";
-"lng_about_text1" = "Official free messaging app based on {api_link}\nfor speed and security.";
+"lng_xenon_about" = "An unofficial messaging app built with the {api_link}.";
 "lng_about_text1_api" = "Telegram API";
 "lng_about_text2" = "This software is licensed under {gpl_link} version 3.\nSource code is available on {github_link}.";
 "lng_about_text3" = "Visit the {faq_link} for more info.";
@@ -6489,7 +6489,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_theme_preview_users#one" = "{count} person is using this theme";
 "lng_theme_preview_users#other" = "{count} people are using this theme";
 
-"lng_new_version_wrap" = "Telegram Desktop was updated to version {version}\n\n{changes}\n\nFull version history is available here:\n{link}";
+"lng_new_version_wrap" = "Xenon Desktop was updated to version {version}\n\n{changes}\n\nFull version history is available here:\n{link}";
 "lng_new_version_minor" = "— Bug fixes and other minor improvements";
 
 "lng_menu_insert_unicode" = "Insert Unicode control character";
@@ -6601,7 +6601,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_theme_editor_error" = "The editor encountered an error :( See 'log.txt' for details.";
 "lng_theme_editor_sure_close" = "Are you sure you want to close the editor? Your changes won't be saved.";
 "lng_theme_editor_need_auth" = "You need to log in to save your theme.";
-"lng_theme_editor_need_unlock" = "You need to unlock Telegram to save your theme.";
+"lng_theme_editor_need_unlock" = "You need to unlock Xenon Desktop to save your theme.";
 "lng_theme_editor_done" = "Theme exported successfully!";
 "lng_theme_editor_title" = "Edit color palette";
 "lng_theme_editor_save_button" = "Save theme";
@@ -6882,11 +6882,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_group_call_context_stop_ringing" = "Stop calling";
 "lng_group_call_remove_channel" = "Remove {channel} from the video chat and ban them?";
 "lng_group_call_remove_channel_from_channel" = "Remove {channel} from the live stream?";
-"lng_group_call_mac_access" = "Telegram Desktop does not have access to system wide keyboard input required for Push to Talk.";
-"lng_group_call_mac_input" = "Please allow **Input Monitoring** for Telegram in Privacy Settings.";
-"lng_group_call_mac_accessibility" = "Please allow **Accessibility** for Telegram in Privacy Settings.\n\nYou may need to restart the app.";
-"lng_group_call_mac_screencast_access" = "Telegram Desktop does not have access to screen recording required for Screen Sharing.";
-"lng_group_call_mac_recording" = "Please allow **Screen Recording** for Telegram in Privacy Settings.";
+"lng_group_call_mac_access" = "Xenon Desktop does not have access to system wide keyboard input required for Push to Talk.";
+"lng_group_call_mac_input" = "Please allow **Input Monitoring** for Xenon Desktop in Privacy Settings.";
+"lng_group_call_mac_accessibility" = "Please allow **Accessibility** for Xenon Desktop in Privacy Settings.\n\nYou may need to restart the app.";
+"lng_group_call_mac_screencast_access" = "Xenon Desktop does not have access to screen recording required for Screen Sharing.";
+"lng_group_call_mac_recording" = "Please allow **Screen Recording** for Xenon Desktop in Privacy Settings.";
 "lng_group_call_mac_settings" = "Open Settings";
 
 "lng_group_call_start_as_header" = "Start Video Chat as...";
@@ -7033,7 +7033,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_confcall_e2e_badge_small" = "E2E Encrypted";
 "lng_confcall_e2e_about" = "These four emoji represent the call's encryption key. They must match for all participants and change when someone joins or leaves.";
 
-"lng_no_mic_permission" = "Telegram needs microphone access so that you can make calls and record voice messages.";
+"lng_no_mic_permission" = "Xenon Desktop needs microphone access so that you can make calls and record voice messages.";
 "lng_player_message_today" = "today at {time}";
 "lng_player_message_yesterday" = "yesterday at {time}";
 "lng_player_message_date" = "{date} at {time}";
@@ -7771,7 +7771,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_export_state_chats_list" = "Processing chats...";
 "lng_export_state_chats" = "Chats";
 "lng_export_skip_file" = "Skip this file";
-"lng_export_progress" = "You can close this window now. Please don't quit Telegram until the data export is completed.";
+"lng_export_progress" = "You can close this window now. Please don't quit Xenon Desktop until the data export is completed.";
 "lng_export_stop" = "Stop";
 "lng_export_sure_stop" = "Are you sure you want to stop exporting your data?\n\nIf you do, you'll need to start over.";
 "lng_export_about_done" = "Your data was successfully exported.";
@@ -8068,12 +8068,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 "lng_outdated_title" = "PLEASE UPDATE YOUR OPERATING SYSTEM.";
 "lng_outdated_title_bits" = "PLEASE SWITCH TO A 64-BIT OPERATING SYSTEM.";
-"lng_outdated_soon" = "Otherwise, Telegram Desktop will stop updating on {date}.";
-"lng_outdated_now" = "So Telegram Desktop can update to newer versions.";
+"lng_outdated_soon" = "Otherwise, Xenon Desktop will stop updating on {date}.";
+"lng_outdated_now" = "So Xenon Desktop can update to newer versions.";
 
-"lng_screen_reader_bar_text" = "Telegram is working in Screen Reader mode.";
+"lng_screen_reader_bar_text" = "Xenon Desktop is working in Screen Reader mode.";
 "lng_screen_reader_bar_disable" = "Disable";
-"lng_screen_reader_confirm_text" = "Telegram detected accessibility software is being used in your system and it is working in Screen Reader friendly mode.\n\nThis may result in unexpected changes to the way Telegram user interface works.\n\nIf you do not use Screen Reader software with Telegram, please disable this mode.";
+"lng_screen_reader_confirm_text" = "Xenon Desktop detected accessibility software is being used in your system and it is working in Screen Reader friendly mode.\n\nThis may result in unexpected changes to the way Xenon Desktop user interface works.\n\nIf you do not use Screen Reader software with Xenon Desktop, please disable this mode.";
 "lng_screen_reader_confirm_disable" = "Disable";
 "lng_screen_reader_settings_title" = "Screen reader";
 "lng_screen_reader_settings_disable" = "Disable screen reader mode";
@@ -8576,7 +8576,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_stories_views#other" = "{count} views";
 "lng_stories_no_views" = "No views yet";
 "lng_stories_view_reactions" = "View reactions";
-"lng_stories_unsupported" = "This story is not supported\nby your version of Telegram.";
+"lng_stories_unsupported" = "This story is not supported\nby your version of Xenon Desktop.";
 "lng_stories_cant_reply" = "You can't reply to this story.";
 "lng_stories_about_silent" = "This video has no sound.";
 "lng_stories_about_close_friends" = "You are seeing this story because {user} added you to their list of **Close Friends**.";
@@ -9404,10 +9404,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_wallet_protection_open" = "Don't ask for passcode";
 "lng_wallet_protection_open_about" = "Anyone with access to your Telegram can spend your funds.";
 "lng_wallet_protection_open_title" = "Store without a passcode?";
-"lng_wallet_protection_open_warning_lock" = "Anyone who gains access to your unlocked Telegram Desktop on this computer will be able to steal your wallet's funds.\n\nYou can change this later from Passcode Lock in the wallet menu.";
+"lng_wallet_protection_open_warning_lock" = "Anyone who gains access to your unlocked Xenon Desktop on this computer will be able to steal your wallet's funds.\n\nYou can change this later from Passcode Lock in the wallet menu.";
 "lng_wallet_protection_open_warning_nolock" = "Anyone who gains access to this computer will be able to steal your wallet's funds.\n\nYou can change this later from Passcode Lock in the wallet menu.";
 "lng_wallet_protection_open_confirm" = "Store anyway";
-"lng_wallet_protection_create_about" = "This passcode protects your wallet key on this device. It does not lock Telegram until you turn that on in Settings.";
+"lng_wallet_protection_create_about" = "This passcode protects your wallet key on this device. It does not lock Xenon Desktop until you turn that on in Settings.";
 "lng_wallet_protection_error" = "The wallet key's protection could not be changed.";
 "lng_wallet_protection_passcode_changed_error" = "The passcode was changed, but wallet protection could not be updated. Restore your wallet keys from a backup or recovery phrase.";
 "lng_wallet_protection_touchid_about" = "Confirm all spending with your fingerprint or Mac password.";
@@ -9595,7 +9595,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_mac_menu_add_contact" = "Add Contact";
 "lng_mac_menu_new_group" = "New Group";
 "lng_mac_menu_new_channel" = "New Channel";
-"lng_mac_menu_show" = "Show Telegram";
+"lng_mac_menu_show" = "Show Xenon Desktop";
 "lng_mac_menu_emoji_and_symbols" = "Emoji & Symbols";
 "lng_mac_menu_fullscreen" = "Toggle Full Screen";
 

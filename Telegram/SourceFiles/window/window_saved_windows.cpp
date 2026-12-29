@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "base/call_delayed.h"
 #include "core/application.h"
+#include "core/version.h"
 #include "data/data_channel.h"
 #include "data/data_community.h"
 #include "data/data_forum.h"
@@ -1126,7 +1127,7 @@ rpl::producer<QString> SavedWindows::shellTitleValue(
 			? st::wrap_rtl(strong->user()->name())
 			: QString();
 		return name.isEmpty()
-			? (user.isEmpty() ? u"Telegram"_q : user)
+			? (user.isEmpty() ? AppDisplayName.utf16() : user)
 			: user.isEmpty()
 			? name
 			: (name + u" @ "_q + user);

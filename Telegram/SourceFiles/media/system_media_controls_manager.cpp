@@ -282,7 +282,7 @@ SystemMediaControlsManager::SystemMediaControlsManager()
 		= base::Platform::SystemMediaControls::PlaybackStatus;
 	using Command = base::Platform::SystemMediaControls::Command;
 
-	_controls->setApplicationName(AppName.utf16());
+	_controls->setApplicationName(AppDisplayName.utf16());
 	const auto inited = _controls->init();
 	if (!inited) {
 		LOG(("SystemMediaControlsManager failed to init."));

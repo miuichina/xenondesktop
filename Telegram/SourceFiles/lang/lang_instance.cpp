@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_instance.h"
 
 #include "core/application.h"
+#include "core/version.h"
 #include "storage/serialize_common.h"
 #include "storage/localstorage.h"
 #include "ui/text/text_utilities.h"
@@ -198,6 +199,23 @@ QString PluralCodeForCustom(
 	return DefaultLanguageId();
 }
 
+// Only rebrand translations whose built-in text names this client.
+// References to Telegram accounts, services and other apps stay intact.
+QString WithDisplayName(ushort index, QString value) {
+	if (!value.contains(u"Telegram"_q)) {
+		return value;
+	}
+	const auto original = GetOriginalValue(index);
+	const auto name = AppDisplayName.utf16();
+	if (original.contains(name)) {
+		value.replace(u"Telegram Desktop"_q, name);
+		if (!original.contains(u"Telegram"_q)) {
+			value.replace(u"Telegram"_q, name);
+		}
+	}
+	return value;
+}
+
 template <typename Save>
 void ParseKeyValue(
 		const QByteArray &key,
@@ -207,7 +225,7 @@ void ParseKeyValue(
 	if (index != kKeysCount) {
 		ValueParser parser(key, index, value);
 		if (parser.parse()) {
-			save(index, parser.takeResult());
+			save(index, WithDisplayName(index, parser.takeResult()));
 		}
 	} else if (!key.startsWith("cloud_")) {
 		DEBUG_LOG(("Lang Warning: Unknown key '%1'"
@@ -773,7 +791,7 @@ void Instance::resetValue(const QByteArray &key) {
 				? _base->getNonDefaultValue(key)
 				: QString();
 			_values[keyIndex] = !base.isEmpty()
-				? base
+				? WithDisplayName(keyIndex, base)
 				: GetOriginalValue(keyIndex);
 		} else if (!_derived->_nonDefaultSet[keyIndex]) {
 			_derived->_values[keyIndex] = GetOriginalValue(keyIndex);

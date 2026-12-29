@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/update_channel.h"
 #include "core/xenon_chat_settings.h"
+#include "core/version.h"
 #include "data/data_changes.h"
 #include "data/data_folder.h"
 #include "data/data_group_call.h"
@@ -372,8 +373,8 @@ MainMenu::MainMenu(
 	parentResized();
 
 	_telegram->setMarkedText(tr::link(
-		u"Telegram Desktop"_q,
-		u"https://desktop.telegram.org"_q));
+		AppDisplayName.utf16(),
+		AppSourceUrl.utf16()));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
 #include "core/application.h"
+#include "core/version.h"
 #include "lang/lang_keys.h"
 #include "platform/platform_main_window.h"
 #include "settings.h"
@@ -34,7 +35,7 @@ RestoreShell::RestoreShell(
 		Core::App().passcodeLockValue(),
 		std::move(title)
 	) | rpl::on_next([=](bool locked, const QString &value) {
-		_window->setTitle((locked || value.isEmpty()) ? u"Telegram"_q : value);
+		_window->setTitle((locked || value.isEmpty()) ? AppDisplayName.utf16() : value);
 	}, _lifetime);
 	_window->setMinimumSize(
 		QSize(st::windowShellMinWidth, st::windowShellMinHeight));
