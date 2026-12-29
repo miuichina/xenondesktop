@@ -89,7 +89,10 @@ public:
 	void setAnimatingMode(bool enabled);
 	void setBlurBackdrop(Fn<BlurBackdrop()> backdrop);
 	void invalidateBlurBackdrop();
-	[[nodiscard]] ChatPanel grabPanel(not_null<QWidget*> section, QRect area);
+	[[nodiscard]] ChatPanel grabPanel(
+		not_null<QWidget*> section,
+		QRect area,
+		bool incoming);
 
 	void setActiveChat(
 		ActiveChat activeChat,
@@ -204,6 +207,7 @@ private:
 	void connectingAnimationCallback();
 
 	void paintTopBar(QPainter &p, ChatPanel *panel);
+	void paintBarBackground(Painter &p);
 	void paintBarContent(Painter &p, ChatPanel *panel = nullptr);
 	void updateBlurSurface();
 	[[nodiscard]] TopBarBlurFrame makeBlurFrame();

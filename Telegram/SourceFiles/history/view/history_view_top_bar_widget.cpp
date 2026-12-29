@@ -656,6 +656,13 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 	Painter p(this);
+	paintBarBackground(p);
+	if (!_grabbingPanel) {
+		paintBarContent(p);
+	}
+}
+
+void TopBarWidget::paintBarBackground(Painter &p) {
 	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
 	if (BlurEffectsEnabled(this) && _blurBackdrop) {
 		PaintBlurBackdrop(
@@ -667,23 +674,38 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 			1.f,
 			&_blurRaster);
 	}
-	if (!_grabbingPanel) {
-		paintBarContent(p);
-	}
 }
 
-ChatPanel TopBarWidget::grabPanel(not_null<QWidget*> section, QRect area) {
+ChatPanel TopBarWidget::grabPanel(
+		not_null<QWidget*> section,
+		QRect area,
+		bool incoming) {
 	const auto guard = QScopedValueRollback(_grabbingPanel, true);
+	const auto visible = isVisible() && area.intersects(geometry());
+	const auto live = incoming && visible && _blurBackdrop
+		&& BlurEffectsEnabled(this) && !_searchMode && !showSelectedActions();
 	auto result = ChatPanel::Grab(section, area, nullptr, {
 		_back, _unreadBadge, _info, _search, _call, _groupCall,
 		_recentActions, _infoToggle, _menuToggle, _cancelChoose,
-	});
-	if (isVisible() && area.intersects(geometry())) {
+	}, !live);
+	if (visible) {
 		const auto ratio = style::DevicePixelRatio();
 		auto image = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
 		image.setDevicePixelRatio(ratio);
 		image.fill(Qt::transparent);
 		result.text.position = mapTo(section, QPoint());
+		if (live) {
+			result.paintBackdrop = [this, position = result.text.position](Painter &p) {
+				p.save();
+				p.translate(position);
+				p.setClipRect(rect(), Qt::IntersectClip);
+				p.setCompositionMode(QPainter::CompositionMode_Source);
+				p.QPainter::fillRect(rect(), Qt::transparent);
+				p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+				paintBarBackground(p);
+				p.restore();
+			};
+		}
 		{
 			auto p = Painter(&image);
 			paintBarContent(p, &result);

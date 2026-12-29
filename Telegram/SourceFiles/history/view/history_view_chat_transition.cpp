@@ -89,7 +89,11 @@ void PaintPanel(
 	// pixels (including alpha on Mica) before drawing the moving text once.
 	p.setCompositionMode(QPainter::CompositionMode_Source);
 	// Crop the taller panel at its moving edge instead of stretching its contents.
-	if (to.paintBackdrop) {
+	if (!bottom && to.paintBackdrop) {
+		// The new title background and the exposed pinned controls are live.
+		// Only the departing panel still needs its captured pixels.
+		drawBase(from.background, 1. - progress);
+	} else if (to.paintBackdrop) {
 		// The incoming background is already live, including the part behind
 		// a growing reply. Only the controls are in the incoming snapshot.
 		const auto y = area.bottom() + 1
@@ -210,7 +214,8 @@ ChatPanel ChatPanel::Grab(
 		not_null<QWidget*> section,
 		QRect area,
 		Ui::InputField *field,
-		std::initializer_list<QWidget*> buttons) {
+		std::initializer_list<QWidget*> buttons,
+		bool captureBackground) {
 	auto result = ChatPanel();
 	if (area.isEmpty()) {
 		return result;
@@ -250,8 +255,10 @@ ChatPanel ChatPanel::Grab(
 			auto p = QPainter(&image);
 			Ui::RenderWidget(p, widget);
 		}
-		hidden.emplace_back(widget, widget->isVisible());
-		setHidden(widget, true, false);
+		if (captureBackground) {
+			hidden.emplace_back(widget, widget->isVisible());
+			setHidden(widget, true, false);
+		}
 		return { std::move(image), point };
 	};
 	if (field) {
@@ -263,6 +270,9 @@ ChatPanel ChatPanel::Grab(
 	result.buttons.reserve(buttons.size());
 	for (const auto button : buttons) {
 		result.buttons.push_back(grab(button));
+	}
+	if (!captureBackground) {
+		return result;
 	}
 	result.background = QPixmap(area.size() * ratio);
 	result.background.setDevicePixelRatio(ratio);
@@ -298,7 +308,10 @@ ChatSnapshot ChatSnapshot::Grab(
 		result.image = Ui::GrabWidget(section, {
 			0, result.top, size.width(), result.bottom - result.top });
 	}
-	result.header = bar->grabPanel(section, { 0, 0, size.width(), result.top });
+	result.header = bar->grabPanel(
+		section,
+		{ 0, 0, size.width(), result.top },
+		mode == ChatCapture::Incoming);
 	result.footer = compose({
 		0, result.bottom, size.width(), size.height() - result.bottom });
 	return result;
@@ -342,7 +355,8 @@ void ChatTransition::replace(
 		ChatSnapshot previous,
 		ChatSnapshot current,
 		not_null<Ui::ChatTheme*> theme,
-		Ui::InputField *field) {
+		Ui::InputField *field,
+		Fn<BlurBackdrop(QRect)> backdrop) {
 	stop();
 	_started = crl::now();
 	MatchPanel(previous.header, current.header);
@@ -352,7 +366,9 @@ void ChatTransition::replace(
 		: kSwitchDuration + kStatusDelay;
 	const auto size = section->size();
 	// Cover the final controls where the new panel is still growing.
-	const auto above = WallpaperStrip(theme, size, previous.top, current.top);
+	const auto above = current.header.paintBackdrop
+		? QPixmap()
+		: WallpaperStrip(theme, size, previous.top, current.top);
 	const auto below = current.footer.paintBackdrop
 		? QPixmap()
 		: WallpaperStrip(theme, size, current.bottom, previous.bottom);
@@ -361,6 +377,7 @@ void ChatTransition::replace(
 		size,
 		above,
 		below,
+		backdrop = std::move(backdrop),
 		from = std::move(previous),
 		to = std::move(current)
 	](Painter &p, float64 time) {
@@ -374,7 +391,22 @@ void ChatTransition::replace(
 		const auto bottom = anim::interpolate(from.bottom, to.bottom, progress);
 		// Replace the live controls even if the wallpaper itself is translucent.
 		p.setCompositionMode(QPainter::CompositionMode_Source);
-		p.drawPixmap(0, from.top, above);
+		if (to.header.paintBackdrop) {
+			to.header.paintBackdrop(p);
+			if (top < to.top) {
+				// Mask only the unrevealed part of the pin. Sample the full strip
+				// so the blur radius and source stay fixed while its edge moves.
+				const auto strip = QRect(0, from.top, size.width(), to.top - from.top);
+				p.save();
+				p.setClipRect(0, top, size.width(), to.top - top, Qt::IntersectClip);
+				p.QPainter::fillRect(strip, Qt::transparent);
+				p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+				PaintBlurBackdrop(p, strip, backdrop(strip), st::historyPinnedBg->c);
+				p.restore();
+			}
+		} else {
+			p.drawPixmap(0, from.top, above);
+		}
 		if (to.footer.paintBackdrop) {
 			p.save();
 			const auto area = QRect(0, to.bottom, size.width(), size.height() - to.bottom);

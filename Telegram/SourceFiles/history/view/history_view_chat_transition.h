@@ -26,6 +26,7 @@ namespace HistoryView {
 
 class Element;
 class TopBarWidget;
+struct BlurBackdrop;
 
 enum class ChatCapture {
 	Outgoing,
@@ -45,7 +46,8 @@ struct ChatPanel {
 		not_null<QWidget*> section,
 		QRect area,
 		Ui::InputField *field,
-		std::initializer_list<QWidget*> buttons);
+		std::initializer_list<QWidget*> buttons,
+		bool captureBackground = true);
 
 	QPixmap background;
 	Fn<void(Painter&)> paintBackdrop;
@@ -80,7 +82,8 @@ public:
 		ChatSnapshot previous,
 		ChatSnapshot current,
 		not_null<Ui::ChatTheme*> theme,
-		Ui::InputField *field);
+		Ui::InputField *field,
+		Fn<BlurBackdrop(QRect)> backdrop);
 	void close(not_null<Ui::RpWidget*> parent, ChatSnapshot previous);
 	void finishPanels(Fn<void()> position);
 	void stop();

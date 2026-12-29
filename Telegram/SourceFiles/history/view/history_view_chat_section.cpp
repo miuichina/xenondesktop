@@ -5272,7 +5272,8 @@ void ChatWidget::animateChatOpening(ChatSnapshot previous) {
 			std::move(previous),
 			grabForChatSwitch(ChatCapture::Incoming),
 			_theme.get(),
-			_composeControls->fieldForMention());
+			_composeControls->fieldForMention(),
+			[this](QRect area) { return renderBlurBackdrop(area, 1.f); });
 	} else {
 		_opening.open([this] { positionSlidingPanels(); });
 	}

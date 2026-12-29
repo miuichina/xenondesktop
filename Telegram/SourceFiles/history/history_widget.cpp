@@ -7075,7 +7075,8 @@ void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
 			std::move(previous),
 			grabForChatSwitch(HistoryView::ChatCapture::Incoming),
 			controller()->currentChatTheme(),
-			_field.data());
+			_field.data(),
+			[this](QRect area) { return renderBlurBackdrop(area, 1.f); });
 	} else {
 		_opening.open([this] { positionSlidingPanels(); });
 	}
