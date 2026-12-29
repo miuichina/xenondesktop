@@ -112,15 +112,16 @@ namespace {
 }
 
 [[nodiscard]] HistoryView::ChatSnapshot GrabPreviousChat(
+		HistoryView::ChatCapture mode,
 		Window::SectionWidget *section,
 		not_null<HistoryWidget*> history) {
 	if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(section)) {
 		return chat->isVisible() && !chat->animatingShow()
-			? chat->grabForChatSwitch()
+			? chat->grabForChatSwitch(mode)
 			: HistoryView::ChatSnapshot();
 	}
 	return (!section && history->peer() && history->isVisible())
-		? history->grabForChatSwitch()
+		? history->grabForChatSwitch(mode)
 		: HistoryView::ChatSnapshot();
 }
 
@@ -1771,14 +1772,20 @@ void MainWidget::showHistory(
 		return false;
 	};
 
-	const auto opening = peerId && !alreadyThatPeer && !_showAnimation
-		&& AnimateChatOpening(params);
-	auto previous = opening
-		? GrabPreviousChat(_mainSection.data(), _history.get())
+	_closingChat = nullptr;
+	const auto animateChat = !_showAnimation && AnimateChatOpening(params);
+	const auto opening = animateChat && peerId && !alreadyThatPeer;
+	auto previous = (opening || (animateChat && !peerId))
+		? GrabPreviousChat(
+			peerId
+				? HistoryView::ChatCapture::Outgoing
+				: HistoryView::ChatCapture::Closing,
+			_mainSection.data(),
+			_history.get())
 		: HistoryView::ChatSnapshot();
-	const auto useOpening = opening
-		&& (way == Way::ClearStack || !previous.image.isNull());
-	auto animationParams = !useOpening && animatedShow()
+	const auto useTransition = !previous.geometry.isEmpty()
+		|| (opening && way == Way::ClearStack);
+	auto animationParams = !useTransition && animatedShow()
 		? prepareHistoryAnimation(peerId)
 		: Window::SectionSlideParams();
 
@@ -1845,6 +1852,11 @@ void MainWidget::showHistory(
 				});
 			}
 		}
+	}
+
+	if (!peerId && !previous.geometry.isEmpty()) {
+		_closingChat = std::make_unique<HistoryView::ChatTransition>();
+		_closingChat->close(this, std::move(previous));
 	}
 
 	if (_dialogs && !_dialogs->isHidden()) {
@@ -2283,14 +2295,21 @@ void MainWidget::showNewSection(
 		&& !newThirdSection
 		&& (_mainSection != nullptr);
 
+	if (newMainSection) {
+		_closingChat = nullptr;
+	}
 	const auto opening = !_showAnimation && newMainSection
 		&& AnimateChatOpening(params)
 		&& dynamic_cast<HistoryView::ChatWidget*>(newMainSection.data());
 	auto previous = opening
-		? GrabPreviousChat(_mainSection.data(), _history.get())
+		? GrabPreviousChat(
+			HistoryView::ChatCapture::Outgoing,
+			_mainSection.data(),
+			_history.get())
 		: HistoryView::ChatSnapshot();
 	const auto useOpening = opening
-		&& (params.way == SectionShow::Way::ClearStack || !previous.image.isNull());
+		&& (params.way == SectionShow::Way::ClearStack
+			|| !previous.geometry.isEmpty());
 	auto animatedShow = !useOpening
 		&& animatesNewSection(params, (newThirdSection != nullptr));
 	auto animationParams = animatedShow

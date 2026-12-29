@@ -5247,19 +5247,32 @@ void ChatWidget::recountChatWidth() {
 	controller()->adaptive().setChatLayout(layout);
 }
 
-ChatSnapshot ChatWidget::grabForChatSwitch() {
-	return {
-		.image = HistoryView::GrabBlurSnapshot(this),
-		.top = _scroll->y(),
-		.bottom = _scroll->y() + _scroll->height(),
-	};
+ChatSnapshot ChatWidget::grabForChatSwitch(ChatCapture mode) {
+	if (mode == ChatCapture::Outgoing) {
+		_opening.finishPanels([this] { positionSlidingPanels(); });
+	}
+	return ChatSnapshot::Grab(
+		mode,
+		this,
+		_scroll.get(),
+		_topBar.data(),
+		[this](QRect area) {
+			return _composeControls->grabPanel(this, area);
+		});
 }
 
 void ChatWidget::animateChatOpening(ChatSnapshot previous) {
+	if (!previous.geometry.isEmpty()) {
+		_opening.replace(
+			this,
+			std::move(previous),
+			grabForChatSwitch(ChatCapture::Incoming),
+			_theme.get(),
+			_composeControls->fieldForMention());
+	} else {
+		_opening.open([this] { positionSlidingPanels(); });
+	}
 	_inner->revealMessages();
-	_opening.start(this, std::move(previous), [this] {
-		positionSlidingPanels();
-	});
 }
 
 int ChatWidget::bottomPanelOffset() const {

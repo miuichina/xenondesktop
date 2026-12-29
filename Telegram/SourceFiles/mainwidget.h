@@ -11,6 +11,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_float.h"
 #include "mtproto/sender.h"
 
+namespace HistoryView {
+class ChatTransition;
+} // namespace HistoryView
+
 class HistoryWidget;
 class StackItem;
 class Image;
@@ -358,6 +362,7 @@ private:
 	const not_null<Window::SessionController*> _controller;
 
 	std::unique_ptr<Window::SlideAnimation> _showAnimation;
+	std::unique_ptr<HistoryView::ChatTransition> _closingChat;
 
 	int _dialogsWidth = 0;
 	int _thirdColumnWidth = 0;

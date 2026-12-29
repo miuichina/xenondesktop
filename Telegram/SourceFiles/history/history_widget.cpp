@@ -244,6 +244,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtGui/QWindow>
 #include <QtCore/QMimeData>
+#include <QtCore/QScopedValueRollback>
 
 #ifdef Q_OS_WIN
 #include "platform/win/main_window_win.h"
@@ -7026,21 +7027,42 @@ void HistoryWidget::showFast() {
 	show();
 }
 
-HistoryView::ChatSnapshot HistoryWidget::grabForChatSwitch() {
-	return {
-		.image = HistoryView::GrabBlurSnapshot(this),
-		.top = _scroll->y(),
-		.bottom = _scroll->y() + _scroll->height(),
-	};
+HistoryView::ChatSnapshot HistoryWidget::grabForChatSwitch(
+		HistoryView::ChatCapture mode) {
+	if (mode == HistoryView::ChatCapture::Outgoing) {
+		_opening.finishPanels([this] { positionSlidingPanels(); });
+	}
+	return HistoryView::ChatSnapshot::Grab(
+		mode,
+		this,
+		_scroll.data(),
+		_topBar.data(),
+		[this](QRect area) {
+			const auto guard = QScopedValueRollback(_grabbingField, _field->isVisible());
+			return HistoryView::ChatPanel::Grab(this, area, _field, {
+				_attachToggle, _replaceMedia, _sendAs, _tabbedSelectorToggle,
+				_botKeyboardShow, _botKeyboardHide, _botCommandStart,
+				_toggleSuggestPost, _giftToUser, _silent, _scheduled,
+				_send.get(), _sendAsFile, _aiButton, _expand, _discardRichDraft,
+				_botMenu.get(),
+			});
+		});
 }
 
 void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
+	if (!previous.geometry.isEmpty()) {
+		_opening.replace(
+			this,
+			std::move(previous),
+			grabForChatSwitch(HistoryView::ChatCapture::Incoming),
+			controller()->currentChatTheme(),
+			_field.data());
+	} else {
+		_opening.open([this] { positionSlidingPanels(); });
+	}
 	if (_list) {
 		_list->revealMessages();
 	}
-	_opening.start(this, std::move(previous), [this] {
-		positionSlidingPanels();
-	});
 }
 
 void HistoryWidget::positionSlidingPanels() {
@@ -12979,7 +13001,8 @@ void HistoryWidget::paintComposeBackground(Painter &p, QRect area) {
 	const auto strength = composeBlurStrength();
 	if (strength > 0.f
 		&& HistoryView::BlurEffectsEnabled(this)
-		&& (_field->isVisible() || _muteUnmute->isVisible() || _joinChannel->isVisible())
+		&& (_grabbingField || _field->isVisible()
+			|| _muteUnmute->isVisible() || _joinChannel->isVisible())
 		&& !isRecording()) {
 		if (_composeBlurBackdrop.image.isNull()) {
 			_composeBlurBackdrop = renderBlurBackdrop(area, strength);
@@ -13112,6 +13135,7 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 	if (_list) {
 		const auto restrictionHidden = fieldOrDisabledShown()
+			|| _grabbingField
 			|| isRecording();
 		if (restrictionHidden
 			|| (replyTo() && !isBotStart())

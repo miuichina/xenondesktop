@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
 #include "data/data_histories.h"
+#include "history/view/history_view_chat_transition.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "history/view/history_view_top_bar_widget.h"
 
@@ -1866,6 +1867,16 @@ int ComposeControls::heightCurrent() const {
 	return (_writeRestriction.current() || _hidden.current())
 		? _st.attach.height
 		: _wrap->height();
+}
+
+ChatPanel ComposeControls::grabPanel(not_null<QWidget*> section, QRect area) {
+	return ChatPanel::Grab(section, area, _field, {
+		_attachToggle, _replaceMedia.get(), _sendAs.get(), _tabbedSelectorToggle,
+		_botKeyboardShow.get(), _botKeyboardHide.get(), _botCommandStart,
+		_toggleSuggestPost.get(), _giftToUser.get(), _silent.get(), _scheduled.get(),
+		_send.get(), _sendAsFile, _aiButton, _expand, _discardRichDraft,
+		_botMenu.get(), _editStars, _like, _commentsShown,
+	});
 }
 
 int ComposeControls::fieldHeightCurrent() const {

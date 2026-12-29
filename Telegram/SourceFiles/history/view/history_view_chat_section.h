@@ -126,7 +126,8 @@ public:
 		not_null<Window::SessionController*> controller,
 		ChatViewId id);
 	~ChatWidget();
-	[[nodiscard]] ChatSnapshot grabForChatSwitch();
+	[[nodiscard]] ChatSnapshot grabForChatSwitch(
+		ChatCapture mode);
 	void animateChatOpening(ChatSnapshot previous);
 
 	[[nodiscard]] ChatViewId id() const {

@@ -234,7 +234,8 @@ public:
 		Window::SlideDirection direction,
 		const Window::SectionSlideParams &params);
 	void showFast();
-	[[nodiscard]] HistoryView::ChatSnapshot grabForChatSwitch();
+	[[nodiscard]] HistoryView::ChatSnapshot grabForChatSwitch(
+		HistoryView::ChatCapture mode);
 	void animateChatOpening(HistoryView::ChatSnapshot previous);
 	void finishAnimating();
 
@@ -912,6 +913,7 @@ private:
 
 	bool _preserveScrollTop = false;
 	bool _repaintFieldScheduled = false;
+	bool _grabbingField = false;
 	bool _sentFromScheduledTip = false;
 
 	mtpRequestId _saveEditMsgRequestId = 0;

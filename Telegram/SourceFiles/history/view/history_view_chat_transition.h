@@ -11,37 +11,88 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 
+#include <QtGui/QImage>
 #include <QtGui/QPixmap>
 
 namespace Ui {
+class ChatTheme;
+class InputField;
 struct ChatPaintContext;
 } // namespace Ui
 
 namespace HistoryView {
 
 class Element;
+class TopBarWidget;
+
+enum class ChatCapture {
+	Outgoing,
+	Incoming,
+	Closing,
+};
+
+struct ChatPanel {
+	struct Part {
+		QImage image;
+		QPoint position;
+		bool unchanged = false;
+	};
+
+	[[nodiscard]] static ChatPanel Grab(
+		not_null<QWidget*> section,
+		QRect area,
+		Ui::InputField *field,
+		std::initializer_list<QWidget*> buttons);
+
+	QPixmap background;
+	Part text;
+	int lineHeight = 0;
+	std::vector<Part> buttons;
+};
 
 struct ChatSnapshot {
-	QPixmap image;
+	[[nodiscard]] static ChatSnapshot Grab(
+		ChatCapture mode,
+		not_null<QWidget*> section,
+		not_null<QWidget*> scroll,
+		not_null<TopBarWidget*> bar,
+		Fn<ChatPanel(QRect)> compose);
+
+	QRect geometry;
 	int top = 0;
 	int bottom = 0;
+	QPixmap image;
+	ChatPanel header;
+	ChatPanel footer;
 };
 
 class ChatTransition final {
 public:
-	void start(
+	void open(Fn<void()> position);
+	void replace(
 		not_null<Ui::RpWidget*> section,
 		ChatSnapshot previous,
-		Fn<void()> position);
+		ChatSnapshot current,
+		not_null<Ui::ChatTheme*> theme,
+		Ui::InputField *field);
+	void close(not_null<Ui::RpWidget*> parent, ChatSnapshot previous);
+	void finishPanels(Fn<void()> position);
 	void stop();
 	[[nodiscard]] bool animating() const { return _slide.animating(); }
 	[[nodiscard]] float64 progress() const { return _slide.value(1.); }
 	[[nodiscard]] crl::time started() const { return _started; }
 
 private:
+	void showOverlay(
+		not_null<Ui::RpWidget*> parent,
+		QRect geometry,
+		crl::time duration,
+		Fn<void(QPainter&, float64)> paint);
+
 	crl::time _started = 0;
 	std::unique_ptr<Ui::RpWidget> _outgoing;
 	Ui::Animations::Simple _slide;
+	Ui::Animations::Simple _overlayTime;
 };
 
 class MessageReveal final {

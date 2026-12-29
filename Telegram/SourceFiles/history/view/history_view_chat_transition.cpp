@@ -10,74 +10,325 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/view/history_view_blocked.h"
 #include "history/view/history_view_element.h"
+#include "history/view/history_view_top_bar_blur.h"
+#include "history/view/history_view_top_bar_widget.h"
 #include "ui/chat/chat_style.h"
 #include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/widgets/fields/input_field.h"
+#include "window/section_widget.h"
+#include "styles/style_chat_helpers.h"
 
 namespace HistoryView {
 namespace {
 
 constexpr auto kSwitchDuration = crl::time(300);
+constexpr auto kDisappearDuration = crl::time(150);
 constexpr auto kMessageDuration = crl::time(200);
-constexpr auto kMessageDelay = crl::time(50);
+constexpr auto kMessageDelay = crl::time(35);
 
-void PaintPrevious(
+void MatchButtons(const ChatPanel &from, ChatPanel &to) {
+	const auto count = std::min(from.buttons.size(), to.buttons.size());
+	for (auto i = 0; i != count; ++i) {
+		auto &button = to.buttons[i];
+		button.unchanged = !button.image.isNull()
+			&& (button.image == from.buttons[i].image);
+	}
+}
+
+void PaintPanel(
 		QPainter &p,
-		const ChatSnapshot &previous,
+		QRect area,
+		bool bottom,
+		const ChatPanel &from,
+		const ChatPanel &to,
 		float64 progress) {
-	const auto &image = previous.image;
-	const auto ratio = image.devicePixelRatioF();
-	const auto size = image.deviceIndependentSize().toSize();
-	const auto top = previous.top;
-	const auto bottom = previous.bottom;
-	const auto paint = [&](int y, int height, int shift) {
-		if (height > 0) {
-			p.drawPixmap(
-				QRect(0, y + shift, size.width(), height),
-				image,
-				QRectF(0, y * ratio, image.width(), height * ratio));
+	if (area.isEmpty()) {
+		return;
+	}
+	p.save();
+	p.setClipRect(area, Qt::IntersectClip);
+	const auto drawBase = [&](const QPixmap &image, float64 alpha) {
+		const auto height = image.deviceIndependentSize().toSize().height();
+		const auto y = bottom ? area.bottom() + 1 - height : area.y();
+		p.setOpacity(alpha);
+		p.drawPixmap(0, y, image);
+	};
+	// Crop the taller panel at its moving edge instead of stretching its contents.
+	if (from.background.height() >= to.background.height()) {
+		drawBase(from.background, 1.);
+		drawBase(to.background, progress);
+	} else {
+		drawBase(to.background, 1.);
+		drawBase(from.background, 1. - progress);
+	}
+	const auto draw = [&](
+			const ChatPanel::Part &part,
+			QPoint position,
+			float64 alpha) {
+		if (!part.image.isNull() && alpha > 0.) {
+			p.setOpacity(alpha);
+			p.drawImage(position, part.image);
 		}
 	};
-	paint(0, top, anim::interpolate(0, -top, progress));
-	paint(bottom, size.height() - bottom,
-		anim::interpolate(0, size.height() - bottom, progress));
-	p.setOpacity(1. - progress);
-	paint(top, bottom - top, 0);
+	const auto shift = [](const ChatPanel &panel, float64 ratio) {
+		return QPoint(0, anim::interpolate(0, panel.lineHeight, ratio));
+	};
+	draw(from.text, from.text.position - shift(from, progress), 1. - progress);
+	draw(to.text, to.text.position + shift(to, 1. - progress), progress);
+	const auto count = std::max(from.buttons.size(), to.buttons.size());
+	const auto empty = ChatPanel::Part();
+	for (auto i = 0; i != count; ++i) {
+		const auto &a = (i < from.buttons.size()) ? from.buttons[i] : empty;
+		const auto &b = (i < to.buttons.size()) ? to.buttons[i] : empty;
+		const auto position = a.image.isNull() ? b.position
+			: b.image.isNull() ? a.position
+			: QPoint(
+				anim::interpolate(a.position.x(), b.position.x(), progress),
+				anim::interpolate(a.position.y(), b.position.y(), progress));
+		if (b.unchanged) {
+			draw(b, position, 1.);
+		} else {
+			draw(a, position, 1. - progress);
+			draw(b, position, progress);
+		}
+	}
+	p.restore();
+}
+
+[[nodiscard]] QPixmap WallpaperStrip(
+		not_null<Ui::ChatTheme*> theme,
+		QSize size,
+		int from,
+		int till) {
+	if (till <= from) {
+		return {};
+	}
+	const auto rect = QRect(0, from, size.width(), till - from);
+	const auto ratio = style::DevicePixelRatio();
+	auto image = QPixmap(rect.size() * ratio);
+	image.setDevicePixelRatio(ratio);
+	image.fill(Qt::transparent);
+	auto p = QPainter(&image);
+	p.translate(-rect.topLeft());
+	Window::SectionWidget::PaintBackground(p, theme, size, rect, true);
+	return image;
 }
 
 } // namespace
 
-void ChatTransition::start(
-		not_null<Ui::RpWidget*> section,
-		ChatSnapshot previous,
-		Fn<void()> position) {
+ChatPanel ChatPanel::Grab(
+		not_null<QWidget*> section,
+		QRect area,
+		Ui::InputField *field,
+		std::initializer_list<QWidget*> buttons) {
+	auto result = ChatPanel();
+	if (area.isEmpty()) {
+		return result;
+	}
+	// QWidget::render skips hidden children but still subtracts the region
+	// of visible opaque children. Restore both flags without hiding the field
+	// through QWidget::hide(), which would move keyboard focus.
+	const auto ratio = style::DevicePixelRatio();
+	const auto setHidden = [](QWidget *widget, bool hidden, bool visible) {
+		widget->setAttribute(Qt::WA_WState_Hidden, hidden);
+		widget->setAttribute(Qt::WA_WState_Visible, visible);
+		widget->resize(widget->size()); // Recalculate the opaque child region.
+	};
+	auto hidden = std::vector<std::pair<QPointer<QWidget>, bool>>();
+	const auto restore = gsl::finally([&] {
+		for (const auto &[widget, visible] : hidden) {
+			if (widget) {
+				setHidden(widget, false, visible);
+			}
+		}
+	});
+	const auto grab = [&](QWidget *widget) -> Part {
+		if (!widget || !section->isAncestorOf(widget)
+			|| !widget->isVisibleTo(section)) {
+			return {};
+		}
+		const auto point = widget->mapTo(section, QPoint());
+		if (!area.intersects(QRect(point, widget->size()))) {
+			return {};
+		}
+		auto image = QImage(
+			widget->size() * ratio,
+			QImage::Format_ARGB32_Premultiplied);
+		image.setDevicePixelRatio(ratio);
+		image.fill(Qt::transparent);
+		{
+			auto p = QPainter(&image);
+			Ui::RenderWidget(p, widget);
+		}
+		hidden.emplace_back(widget, widget->isVisible());
+		setHidden(widget, true, false);
+		return { std::move(image), point };
+	};
+	if (field) {
+		result.text = grab(field);
+		result.lineHeight = field->st().style.font->height;
+	}
+	result.buttons.reserve(buttons.size());
+	for (const auto button : buttons) {
+		result.buttons.push_back(grab(button));
+	}
+	result.background = QPixmap(area.size() * ratio);
+	result.background.setDevicePixelRatio(ratio);
+	result.background.fill(Qt::transparent);
+	{
+		auto p = QPainter(&result.background);
+		Ui::RenderWidget(p, section, QPoint(), area);
+	}
+	return result;
+}
+
+ChatSnapshot ChatSnapshot::Grab(
+		ChatCapture mode,
+		not_null<QWidget*> section,
+		not_null<QWidget*> scroll,
+		not_null<TopBarWidget*> bar,
+		Fn<ChatPanel(QRect)> compose) {
+	const auto snapshot = BlurSnapshot(section);
+	Ui::SendPendingMoveResizeEvents(section);
+	const auto size = section->size();
+	auto result = ChatSnapshot();
+	result.geometry = section->geometry();
+	result.top = std::clamp(scroll->y(), 0, size.height());
+	result.bottom = std::clamp(
+		scroll->y() + scroll->height(),
+		result.top,
+		size.height());
+	if (mode == ChatCapture::Closing) {
+		result.image = Ui::GrabWidget(section);
+		return result;
+	}
+	if (mode == ChatCapture::Outgoing && result.bottom > result.top) {
+		result.image = Ui::GrabWidget(section, {
+			0, result.top, size.width(), result.bottom - result.top });
+	}
+	result.header = bar->grabPanel(section, { 0, 0, size.width(), result.top });
+	result.footer = compose({
+		0, result.bottom, size.width(), size.height() - result.bottom });
+	return result;
+}
+
+void ChatTransition::open(Fn<void()> position) {
 	stop();
 	_started = crl::now();
-	if (!previous.image.isNull()) {
-		_outgoing = std::make_unique<Ui::RpWidget>(section);
-		_outgoing->setAttribute(Qt::WA_TransparentForMouseEvents);
-		_outgoing->setGeometry(section->rect());
-		_outgoing->paintRequest() | rpl::on_next([
-			this,
-			previous = std::move(previous)
-		] {
-			auto p = QPainter(_outgoing.get());
-			PaintPrevious(p, previous, progress());
-		}, _outgoing->lifetime());
-		_outgoing->show();
-	}
-	_slide.start([this, position] {
-		if (!animating()) {
+	_slide.start(position, 0., 1., kSwitchDuration, anim::easeOutQuint);
+	position();
+}
+
+void ChatTransition::showOverlay(
+		not_null<Ui::RpWidget*> parent,
+		QRect geometry,
+		crl::time duration,
+		Fn<void(QPainter&, float64)> paint) {
+	_outgoing = std::make_unique<Ui::RpWidget>(parent);
+	_outgoing->setAttribute(Qt::WA_TransparentForMouseEvents);
+	_outgoing->setGeometry(geometry);
+	_outgoing->paintRequest() | rpl::on_next([this, paint = std::move(paint)] {
+		auto p = QPainter(_outgoing.get());
+		paint(p, _overlayTime.value(1.));
+	}, _outgoing->lifetime());
+	_overlayTime.start([this](float64 time) {
+		if (time >= 1.) {
 			_outgoing = nullptr;
-		} else if (_outgoing) {
+			_overlayTime.stop();
+		} else {
 			_outgoing->update();
 		}
+	}, 0., 1., duration, anim::linear);
+	parent->sizeValue() | rpl::skip(1) | rpl::on_next([this] {
+		_outgoing->hide();
+	}, _outgoing->lifetime());
+	_outgoing->show();
+}
+
+void ChatTransition::replace(
+		not_null<Ui::RpWidget*> section,
+		ChatSnapshot previous,
+		ChatSnapshot current,
+		not_null<Ui::ChatTheme*> theme,
+		Ui::InputField *field) {
+	stop();
+	_started = crl::now();
+	MatchButtons(previous.header, current.header);
+	MatchButtons(previous.footer, current.footer);
+	const auto size = section->size();
+	// Cover the final controls where the new panel is still growing.
+	const auto above = WallpaperStrip(theme, size, previous.top, current.top);
+	const auto below = WallpaperStrip(theme, size, current.bottom, previous.bottom);
+	showOverlay(section, section->rect(), kSwitchDuration, [
+		size,
+		above,
+		below,
+		from = std::move(previous),
+		to = std::move(current)
+	](QPainter &p, float64 time) {
+		const auto progress = anim::easeOutQuint(1., time);
+		const auto fade = std::min(1., time * kSwitchDuration / kDisappearDuration);
+		const auto top = anim::interpolate(from.top, to.top, progress);
+		const auto bottom = anim::interpolate(from.bottom, to.bottom, progress);
+		p.drawPixmap(0, from.top, above);
+		p.drawPixmap(0, to.bottom, below);
+		if (fade < 1.) {
+			p.setOpacity(1. - anim::easeOutQuint(1., fade));
+			p.drawPixmap(0, from.top, from.image);
+			p.setOpacity(1.);
+		}
+		PaintPanel(p, { 0, 0, size.width(), top },
+			false, from.header, to.header, progress);
+		PaintPanel(p, { 0, bottom, size.width(), size.height() - bottom },
+			true, from.footer, to.footer, progress);
+	});
+	if (field) {
+		// Show live input immediately when typing or restoring a newer draft.
+		field->changes() | rpl::on_next([this] {
+			_outgoing->hide();
+		}, _outgoing->lifetime());
+	}
+}
+
+void ChatTransition::close(
+		not_null<Ui::RpWidget*> parent,
+		ChatSnapshot previous) {
+	stop();
+	const auto geometry = previous.geometry;
+	showOverlay(parent, geometry, kDisappearDuration, [
+		from = std::move(previous)
+	](QPainter &p, float64 time) {
+		const auto progress = anim::easeOutQuint(1., time);
+		const auto width = from.geometry.width();
+		const auto height = from.geometry.height();
+		const auto tail = height - from.bottom;
+		p.setOpacity(1. - progress);
+		const auto draw = [&](int y, int h, int shift) {
+			if (h > 0) {
+				p.setClipRect(0, y + shift, width, h);
+				p.drawPixmap(0, shift, from.image);
+			}
+		};
+		draw(0, from.top, anim::interpolate(0, -from.top, progress));
+		draw(from.top, from.bottom - from.top, 0);
+		draw(from.bottom, tail, anim::interpolate(0, tail, progress));
+	});
+}
+
+void ChatTransition::finishPanels(Fn<void()> position) {
+	const auto sliding = _slide.animating();
+	_overlayTime.stop();
+	_outgoing = nullptr;
+	if (sliding) {
+		_slide.stop();
 		position();
-	}, 0., 1., kSwitchDuration, anim::easeOutQuint);
-	position();
+	}
 }
 
 void ChatTransition::stop() {
 	_slide.stop();
+	_overlayTime.stop();
 	_outgoing = nullptr;
 	_started = 0;
 }

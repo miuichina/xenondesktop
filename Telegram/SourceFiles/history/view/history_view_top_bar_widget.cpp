@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
 
+#include "history/view/history_view_chat_transition.h"
+#include <QtCore/QScopedValueRollback>
+
 #include "history/admin_log/history_admin_log_section.h"
 #include "history/view/history_view_message_shot.h"
 #include "ui/custom_badge.h"
@@ -615,7 +618,30 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 			backdrop.blurred ? 0.f : 1.f,
 			&_blurRaster);
 	}
-	paintBarContent(p);
+	if (!_grabbingPanel) {
+		paintBarContent(p);
+	}
+}
+
+ChatPanel TopBarWidget::grabPanel(not_null<QWidget*> section, QRect area) {
+	const auto guard = QScopedValueRollback(_grabbingPanel, true);
+	auto result = ChatPanel::Grab(section, area, nullptr, {
+		_back, _unreadBadge, _info, _search, _call, _groupCall,
+		_recentActions, _infoToggle, _menuToggle, _cancelChoose,
+	});
+	if (isVisible() && area.intersects(geometry())) {
+		const auto ratio = style::DevicePixelRatio();
+		auto image = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
+		image.setDevicePixelRatio(ratio);
+		image.fill(Qt::transparent);
+		{
+			auto p = Painter(&image);
+			paintBarContent(p);
+		}
+		result.text = { std::move(image), mapTo(section, QPoint()) };
+		result.lineHeight = st::msgNameStyle.font->height;
+	}
+	return result;
 }
 
 void TopBarWidget::setBlurBackdrop(Fn<BlurBackdrop()> backdrop) {

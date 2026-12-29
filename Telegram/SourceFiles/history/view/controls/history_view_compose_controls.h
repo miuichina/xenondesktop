@@ -125,6 +125,8 @@ class StashHintManager;
 
 namespace HistoryView {
 
+struct ChatPanel;
+
 class BotMenuButton;
 class FieldHeader;
 class BlurBackground;
@@ -205,6 +207,7 @@ public:
 	[[nodiscard]] rpl::producer<int> height() const;
 	[[nodiscard]] int heightCurrent() const;
 	[[nodiscard]] int fieldHeightCurrent() const;
+	[[nodiscard]] ChatPanel grabPanel(not_null<QWidget*> section, QRect area);
 	[[nodiscard]] bool fieldHeaderShownCurrent() const;
 	void setFieldMaxHeight(int height);
 

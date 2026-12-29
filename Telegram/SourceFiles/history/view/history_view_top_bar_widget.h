@@ -53,6 +53,7 @@ struct StartOutgoingCallArgs;
 namespace HistoryView {
 
 class SendActionPainter;
+struct ChatPanel;
 
 inline constexpr auto kOptionBlurEffects = "xenon-blur-effects";
 inline constexpr auto kOptionBlurIntensity = "xenon-blur-intensity";
@@ -88,6 +89,7 @@ public:
 	void setAnimatingMode(bool enabled);
 	void setBlurBackdrop(Fn<BlurBackdrop()> backdrop);
 	void invalidateBlurBackdrop();
+	[[nodiscard]] ChatPanel grabPanel(not_null<QWidget*> section, QRect area);
 
 	void setActiveChat(
 		ActiveChat activeChat,
@@ -300,6 +302,7 @@ private:
 	int _rightTaken = 0;
 	float64 _titleShownRatio = 1.;
 	bool _animatingMode = false;
+	bool _grabbingPanel = false;
 	std::unique_ptr<Ui::InfiniteRadialAnimation> _connecting;
 
 	SendActionPainter *_sendAction = nullptr;
