@@ -40,6 +40,7 @@ struct ChatPanel {
 		QPoint position;
 		bool unchanged = false;
 		QString content = {};
+		crl::time delay = 0;
 	};
 
 	[[nodiscard]] static ChatPanel Grab(
@@ -52,6 +53,7 @@ struct ChatPanel {
 	QPixmap background;
 	Fn<void(Painter&)> paintBackdrop;
 	Part text;
+	std::vector<Part> title;
 	int lineHeight = 0;
 	QRect statusRect;
 	std::vector<Part> status;

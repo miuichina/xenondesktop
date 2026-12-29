@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/shortcuts.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "core/xenon_chat_settings.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/widgets/buttons.h"
@@ -41,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/effects/radial_animation.h"
 #include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
+#include "ui/image/image_opaque_bounds.h"
 #include "ui/text/text.h"
 #include "ui/text/text_options.h"
 #include "ui/painter.h"
@@ -93,25 +95,21 @@ namespace {
 
 constexpr auto kEmojiInteractionSeenDuration = 3 * crl::time(1000);
 
-// Split at the actual spaces of the rendered line. This preserves shaping
-// and lets a translated label follow a changing count in either direction.
-void SplitStatus(
-		ChatPanel &panel,
-		QImage image,
-		const Ui::Text::String &status,
+[[nodiscard]] auto SplitWords(
+		const Ui::Text::String &line,
 		int left,
-		int availableWidth) {
-	const auto text = status.toString();
-	const auto origin = panel.statusRect.topLeft();
-	if (status.maxWidth() > availableWidth || text.isEmpty()) {
-		panel.status.push_back({ std::move(image), origin });
-		return;
+		int width,
+		bool status)
+-> std::vector<ChatPanel::Part> {
+	auto result = std::vector<ChatPanel::Part>();
+	if (width <= 0 || line.isEmpty()) {
+		return result;
 	}
-	const auto ratio = style::DevicePixelRatio();
-	auto letters = status.countLetterRects(AllTextSelection, {
+	const auto text = line.toString();
+	auto letters = line.countLetterRects(AllTextSelection, {
 		.position = { left, 0 },
-		.geometry = Ui::Text::SimpleGeometry(availableWidth, 1, 0, false),
-		.ratio = float64(ratio),
+		.geometry = Ui::Text::SimpleGeometry(width, 1, 0, false),
+		.ratio = float64(style::DevicePixelRatio()),
 	});
 	ranges::sort(letters, ranges::less(), [](const auto &letter) {
 		return letter.rect.x();
@@ -119,28 +117,70 @@ void SplitStatus(
 	auto start = 0;
 	auto word = QString();
 	const auto flush = [&](int end) {
-		if (end > start && end <= panel.statusRect.width()) {
-			panel.status.push_back({
-				.image = image.copy(
-					start * ratio, 0, (end - start) * ratio, image.height()),
-				.position = origin + QPoint(start, 0),
-				.content = word,
+		if (!word.isEmpty()) {
+			result.push_back({
+				.position = QPoint(start, 0),
+				.content = base::take(word),
 			});
-			start = end;
-			word.clear();
 		}
+		start = end;
 	};
 	for (const auto &letter : letters) {
 		const auto range = letter.range;
 		if (range.from >= text.size()) {
 			continue;
-		} else if (text.at(range.from).isSpace()) {
+		}
+		const auto ch = text.at(range.from);
+		if (ch.isSpace()) {
 			flush(letter.rect.center().x());
+		} else if (status && (ch == u',' || ch == u'،' || ch == u'，')
+			&& (range.to >= text.size() || text.at(range.to).isSpace())) {
+			flush(letter.rect.x());
+			word += ch;
+			flush(letter.rect.right() + 1);
 		} else {
 			word += text.mid(range.from, range.to - range.from);
 		}
 	}
-	flush(panel.statusRect.width());
+	flush(left + width);
+	if (!result.empty() && line.maxWidth() > width) {
+		// Elision replaces the last visible glyphs with an ellipsis.
+		(style::RightToLeft() ? result.front() : result.back()).content.clear();
+	}
+	return result;
+}
+
+void CaptureWords(
+		std::vector<ChatPanel::Part> &parts,
+		QImage image,
+		QPoint origin) {
+	if (parts.empty()) {
+		parts.push_back({ std::move(image), origin });
+		return;
+	}
+	const auto ratio = style::DevicePixelRatio();
+	auto left = 0;
+	for (auto i = 0; i != parts.size(); ++i) {
+		auto &part = parts[i];
+		const auto right = (i + 1 == parts.size())
+			? image.width()
+			: std::clamp(parts[i + 1].position.x() * ratio, left, image.width());
+		if (right > left) {
+			const auto slice = image.copy(left, 0, right - left, image.height());
+			const auto ink = QRectF(Ui::OpaqueBounds(slice));
+			if (!ink.isEmpty()) {
+				const auto box = QRectF(
+					ink.topLeft() / ratio,
+					ink.size() / ratio).toAlignedRect();
+				part.position = origin + QPoint(left / ratio, 0) + box.topLeft();
+				part.image = slice.copy(QRect(
+					box.topLeft() * ratio,
+					box.size() * ratio));
+			}
+		}
+		left = right;
+	}
+	std::erase_if(parts, [](const auto &part) { return part.image.isNull(); });
 }
 
 base::options::toggle OptionBlurEffects({
@@ -710,7 +750,11 @@ ChatPanel TopBarWidget::grabPanel(
 			auto p = Painter(&image);
 			paintBarContent(p, &result);
 		}
-		result.text.image = std::move(image);
+		if (result.title.empty()) {
+			result.text.image = std::move(image);
+		} else {
+			CaptureWords(result.title, std::move(image), result.text.position);
+		}
 		result.lineHeight = st::msgNameStyle.font->height;
 	}
 	return result;
@@ -866,13 +910,12 @@ void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 			const auto x = style::RightToLeft()
 				? width() - statusleft - statuswidth
 				: statusleft;
-			SplitStatus(*panel, std::move(image), _titlePeerText, x, statuswidth);
-		} else {
-			panel->status.push_back({
-				std::move(image),
-				panel->statusRect.topLeft(),
-			});
+			panel->status = SplitWords(_titlePeerText, x, statuswidth, true);
 		}
+		CaptureWords(
+			panel->status,
+			std::move(image),
+			panel->statusRect.topLeft());
 	};
 
 	if (_chooseForReportReason) {
@@ -894,6 +937,13 @@ void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 	const auto namePeer = titleNamePeer();
 	if (topic && _activeChat.section == Section::Replies) {
 		p.setPen(st::dialogsNameFg);
+		if (panel && Core::XenonChatSettings::AnimateWordByWord.value()) {
+			panel->title = SplitWords(
+				topic->chatListNameText(),
+				nameleft,
+				namewidth,
+				false);
+		}
 		topic->chatListNameText().drawElided(
 			p,
 			nameleft,
@@ -1019,7 +1069,11 @@ void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 		namewidth -= badgeWidth;
 
 		if (panel) {
-			panel->text.content = _title.toString();
+			if (Core::XenonChatSettings::AnimateWordByWord.value()) {
+				panel->title = SplitWords(_title, nameleft, namewidth, false);
+			} else {
+				panel->text.content = _title.toString();
+			}
 		}
 		p.setPen(st::dialogsNameFg);
 		_title.draw(p, {

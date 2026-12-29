@@ -5,6 +5,7 @@
 namespace Core::XenonChatSettings {
 
 extern base::options::toggle AnimateChatPanels;
+extern base::options::toggle AnimateWordByWord;
 extern base::options::toggle HideRecordButton;
 extern base::options::toggle HideBlockedMessages;
 extern base::options::toggle HideGreetingStickers;

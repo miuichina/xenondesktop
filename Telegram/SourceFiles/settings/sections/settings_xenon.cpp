@@ -240,6 +240,7 @@ const auto kMeta = BuildHelper({
 				option.set(enabled);
 			}, button->lifetime());
 		}
+		return button;
 	};
 	addChatToggle(
 		u"xenon/hide_record_button"_q,
@@ -591,11 +592,18 @@ const auto kMeta = BuildHelper({
 		: wallpaper ? wallpaper->toggledValue() : rpl::producer<bool>(nullptr));
 	builder.addDivider();
 #endif
-	addChatToggle(
+	const auto animate = addChatToggle(
 		u"xenon/animate_chat_panels"_q,
 		u"Animate chat opening"_q,
 		Core::XenonChatSettings::AnimateChatPanels,
 		{ u"animation"_q, u"chat"_q, u"panels"_q, u"messages"_q, u"snow"_q });
+	builder.scope([&] {
+		addChatToggle(
+			u"xenon/animate_word_by_word"_q,
+			u"Animate word by word"_q,
+			Core::XenonChatSettings::AnimateWordByWord,
+			{ u"animation"_q, u"chat"_q, u"title"_q, u"status"_q });
+	}, animate ? animate->toggledValue() : rpl::producer<bool>(nullptr));
 	auto &smoothScroll = base::options::lookup<bool>("xenon-smooth-scroll");
 	const auto smooth = builder.addButton({
 		.id = u"xenon/smooth_scroll"_q,

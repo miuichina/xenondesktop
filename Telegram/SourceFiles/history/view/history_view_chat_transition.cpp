@@ -26,38 +26,100 @@ namespace {
 
 constexpr auto kSwitchDuration = crl::time(300);
 constexpr auto kStatusDelay = crl::time(50);
+constexpr auto kWordDelay = crl::time(25);
 constexpr auto kDisappearDuration = crl::time(150);
 constexpr auto kMessageDuration = crl::time(200);
 constexpr auto kMessageDelay = crl::time(35);
 
 [[nodiscard]] bool SameText(const ChatPanel::Part &a, const ChatPanel::Part &b) {
-	return !a.image.isNull() && !b.image.isNull()
-		&& ((!a.content.isEmpty() && a.content == b.content)
-			|| a.image == b.image);
+	if (a.image.isNull() || b.image.isNull()) {
+		return false;
+	}
+	return (a.content.isEmpty() && b.content.isEmpty())
+		? (a.image == b.image)
+		: (a.content == b.content);
 }
 
-void MatchPanel(ChatPanel &from, ChatPanel &to) {
-	to.text.unchanged = SameText(from.text, to.text);
-	// A count or an online status can change how many words the line has.
-	// Pair repeated labels once, leaving the other pieces free to fade.
-	auto paired = std::vector<ChatPanel::Part>(to.status.size());
-	for (auto i = 0; i != to.status.size(); ++i) {
-		auto &word = to.status[i];
-		const auto was = ranges::find_if(from.status, [&](const auto &part) {
-			return SameText(part, word);
-		});
-		if (was != end(from.status)) {
-			paired[i] = base::take(*was);
-			word.unchanged = true;
+[[nodiscard]] QRect WordRect(const ChatPanel::Part &word) {
+	return QRect(word.position, word.image.deviceIndependentSize().toSize());
+}
+
+[[nodiscard]] crl::time MatchWords(
+		std::vector<ChatPanel::Part> &from,
+		std::vector<ChatPanel::Part> &to,
+		int lineHeight) {
+	auto paired = std::vector<ChatPanel::Part>(to.size());
+	const auto pair = [&](int i, ChatPanel::Part &was) {
+		paired[i] = base::take(was);
+		to[i].unchanged = true;
+	};
+	const auto count = std::min(from.size(), to.size());
+	for (auto i = 0; i != count; ++i) {
+		if (SameText(from[i], to[i])) {
+			pair(i, from[i]);
 		}
 	}
-	for (auto &part : from.status) {
+	for (auto i = 0; i != to.size(); ++i) {
+		if (!to[i].unchanged) {
+			const auto was = ranges::find_if(from, [&](const auto &part) {
+				return SameText(part, to[i]);
+			});
+			if (was != end(from)) {
+				pair(i, *was);
+			}
+		}
+	}
+
+	const auto stagger = Core::XenonChatSettings::AnimateWordByWord.value();
+	const auto step = [&](const ChatPanel::Part &word) {
+		return (stagger && !(word.content.size() == 1
+			&& word.content.front().isPunct())) ? kWordDelay : crl::time(0);
+	};
+	auto last = crl::time(0);
+	auto delay = crl::time(0);
+	for (auto &word : from) {
+		if (!word.image.isNull()) {
+			word.delay = delay;
+			last = delay;
+			delay += step(word);
+		}
+	}
+	delay = 0;
+	for (auto i = 0; i != to.size(); ++i) {
+		auto &word = to[i];
+		if (word.unchanged) {
+			continue;
+		}
+		if (stagger && lineHeight > 0) {
+			const auto box = WordRect(word);
+			for (auto j = i + 1; j < from.size(); ++j) {
+				const auto &old = from[j];
+				const auto other = WordRect(old);
+				if (!box.intersects(other)) {
+					continue;
+				}
+				// Invert easeOutQuint at the point the next word clears this row.
+				const auto distance = other.bottom() + 1 - box.top();
+				const auto left = std::max(0., 1. - float64(distance) / lineHeight);
+				const auto wait = kSwitchDuration * (1. - std::pow(left, .2));
+				accumulate_max(delay, old.delay + crl::time(std::ceil(wait)));
+			}
+		}
+		word.delay = delay;
+		accumulate_max(last, delay);
+		delay += step(word);
+	}
+	for (auto &part : from) {
 		if (!part.image.isNull()) {
 			paired.push_back(std::move(part));
 		}
 	}
-	from.status = std::move(paired);
+	from = std::move(paired);
+	return last;
+}
 
+void MatchPanel(ChatPanel &from, ChatPanel &to) {
+	to.text.unchanged = SameText(from.text, to.text);
 	const auto count = std::min(from.buttons.size(), to.buttons.size());
 	for (auto i = 0; i != count; ++i) {
 		auto &button = to.buttons[i];
@@ -73,7 +135,7 @@ void PaintPanel(
 		const ChatPanel &from,
 		const ChatPanel &to,
 		float64 progress,
-		float64 statusProgress) {
+		float64 elapsed) {
 	if (area.isEmpty()) {
 		return;
 	}
@@ -150,25 +212,51 @@ void PaintPanel(
 		drawText(from, -progress, 1. - progress);
 		drawText(to, 1. - progress, progress);
 	}
+	const auto drawWords = [&](
+			const std::vector<ChatPanel::Part> &before,
+			const std::vector<ChatPanel::Part> &after,
+			int height,
+			crl::time start) {
+		const auto ratio = [&](const ChatPanel::Part &part) {
+			const auto t = (elapsed - start - part.delay) / kSwitchDuration;
+			return anim::easeOutQuint(1., std::clamp(t, 0., 1.));
+		};
+		for (auto i = 0; i != after.size(); ++i) {
+			const auto &word = after[i];
+			const auto t = ratio(word);
+			if (word.unchanged) {
+				draw(word, move(before[i].position, word.position, t), 1.);
+			} else {
+				const auto dy = anim::interpolate(height, 0, t);
+				draw(word, word.position + QPoint(0, dy), t);
+			}
+		}
+		for (auto i = after.size(); i < before.size(); ++i) {
+			const auto &word = before[i];
+			const auto t = ratio(word);
+			const auto dy = anim::interpolate(0, height, t);
+			draw(word, word.position - QPoint(0, dy), 1. - t);
+		}
+	};
 	const auto status = from.statusRect.united(to.statusRect);
+	if (!from.title.empty()) {
+		p.save();
+		if (!status.isEmpty()) {
+			auto clip = area;
+			clip.setBottom(status.top() - 1);
+			p.setClipRect(clip, Qt::IntersectClip);
+		}
+		drawWords(
+			from.title,
+			to.title,
+			std::max(from.lineHeight, to.lineHeight),
+			0);
+		p.restore();
+	}
 	if (!status.isEmpty()) {
 		p.save();
 		p.setClipRect(status, Qt::IntersectClip);
-		const auto dy = anim::interpolate(0, status.height(), statusProgress);
-		for (auto i = 0; i != from.status.size(); ++i) {
-			const auto &a = from.status[i];
-			if (i < to.status.size()) {
-				const auto &b = to.status[i];
-				if (b.unchanged) {
-					draw(b, move(a.position, b.position, statusProgress), 1.);
-				} else {
-					draw(b, b.position + QPoint(0, status.height() - dy), statusProgress);
-				}
-			}
-			if (i >= to.status.size()) {
-				draw(a, a.position - QPoint(0, dy), 1. - statusProgress);
-			}
-		}
+		drawWords(from.status, to.status, status.height(), kStatusDelay);
 		p.restore();
 	}
 	const auto count = std::max(from.buttons.size(), to.buttons.size());
@@ -361,9 +449,19 @@ void ChatTransition::replace(
 	_started = crl::now();
 	MatchPanel(previous.header, current.header);
 	MatchPanel(previous.footer, current.footer);
-	const auto duration = previous.header.status.empty()
-		? kSwitchDuration
-		: kSwitchDuration + kStatusDelay;
+	auto &oldHeader = previous.header;
+	auto &newHeader = current.header;
+	const auto titleDelay = MatchWords(
+		oldHeader.title,
+		newHeader.title,
+		std::max(oldHeader.lineHeight, newHeader.lineHeight));
+	const auto statusDelay = (oldHeader.status.empty() && newHeader.status.empty())
+		? crl::time(0)
+		: kStatusDelay + MatchWords(
+			oldHeader.status,
+			newHeader.status,
+			oldHeader.statusRect.united(newHeader.statusRect).height());
+	const auto duration = kSwitchDuration + std::max(titleDelay, statusDelay);
 	const auto size = section->size();
 	// Cover the final controls where the new panel is still growing.
 	const auto above = current.header.paintBackdrop
@@ -384,8 +482,6 @@ void ChatTransition::replace(
 		const auto elapsed = time * duration;
 		const auto progress = anim::easeOutQuint(1.,
 			std::min(1., elapsed / kSwitchDuration));
-		const auto status = anim::easeOutQuint(1.,
-			std::clamp((elapsed - kStatusDelay) / kSwitchDuration, 0., 1.));
 		const auto fade = std::min(1., elapsed / kDisappearDuration);
 		const auto top = anim::interpolate(from.top, to.top, progress);
 		const auto bottom = anim::interpolate(from.bottom, to.bottom, progress);
@@ -427,9 +523,9 @@ void ChatTransition::replace(
 			p.restore();
 		}
 		PaintPanel(p, { 0, 0, size.width(), top },
-			false, from.header, to.header, progress, status);
+			false, from.header, to.header, progress, elapsed);
 		PaintPanel(p, { 0, bottom, size.width(), size.height() - bottom },
-			true, from.footer, to.footer, progress, status);
+			true, from.footer, to.footer, progress, elapsed);
 	});
 	if (field) {
 		// Show live input immediately when typing or restoring a newer draft.
