@@ -493,7 +493,8 @@ BlurBackdrop BlurBackdropCache::render(
 		QPoint origin,
 		float strength,
 		not_null<Ui::ChatTheme*> theme,
-		Fn<void(Painter&, QRect)> content) {
+		Fn<void(Painter&, QRect)> content,
+		bool animating) {
 	const auto padding = st::topBarBlurRadius;
 	const auto clip = area.adjusted(0, -padding, 0, padding);
 	const auto ratio = widget->devicePixelRatioF();
@@ -528,7 +529,7 @@ BlurBackdrop BlurBackdropCache::render(
 	if (_dirty.intersects(required)) {
 		invalidate();
 	}
-	const auto ready = radius && _blurred && !_blurred->image.isNull()
+	const auto ready = !animating && radius && _blurred && !_blurred->image.isNull()
 		&& _scale == scale && _ratio == ratio && _radius == radius
 		&& _blurred->area.width() == local.width()
 		&& _blurred->area.contains(required);
@@ -568,7 +569,9 @@ BlurBackdrop BlurBackdropCache::render(
 	}
 	p.translate(origin);
 	p.setClipRect(local);
-	if (fixed) {
+	// A reveal changes on every tick. Draw just the sampled strip and
+	// resume caching larger scroll bands once the last row has settled.
+	if (fixed || animating) {
 		content(p, local);
 	} else {
 		paint(p, local, scale, std::move(content), radius, ratio);

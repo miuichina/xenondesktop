@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_chat_transition.h"
 
+#include "core/xenon_chat_settings.h"
 #include "history/history_item.h"
 #include "history/view/history_view_blocked.h"
 #include "history/view/history_view_element.h"
@@ -17,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/section_widget.h"
+#include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 
 namespace HistoryView {
@@ -415,41 +417,118 @@ void ChatTransition::stop() {
 	_started = 0;
 }
 
+void MessageReveal::setup(not_null<QWidget*> section, Fn<void(bool)> invalidate) {
+	_section = section;
+	_invalidate = std::move(invalidate);
+}
+
 void MessageReveal::request() {
 	_elapsed.stop();
-	_delays.clear();
-	_pending = true;
+	_starts.clear();
+	_opening = true;
+	_invalidate(true);
+}
+
+bool MessageReveal::acceptsLoads() const {
+	return _section && Core::XenonChatSettings::AnimateChatPanels.value()
+		&& !anim::Disabled();
+}
+
+void MessageReveal::loaded(FullMsgId id) {
+	_loaded.emplace(id);
+	_checkLoaded = true;
+}
+
+void MessageReveal::forget(FullMsgId id) {
+	_loaded.remove(id);
+}
+
+void MessageReveal::viewportChanged() {
+	_checkLoaded = !_loaded.empty();
+}
+
+QRect MessageReveal::area(
+		not_null<QWidget*> list,
+		int visibleTop,
+		int visibleBottom) const {
+	if (!BlurEffectsEnabled(_section)) {
+		return QRect(0, visibleTop, list->width(), visibleBottom - visibleTop);
+	}
+	// Include the strips sampled by the panels. The cache's look-ahead
+	// margin must wait until it actually scrolls into view.
+	const auto padding = st::topBarBlurRadius;
+	return _section->rect().translated(-list->mapTo(_section, QPoint()))
+		.adjusted(0, -padding, 0, padding);
 }
 
 void MessageReveal::add(not_null<const Element*> view) {
-	if (!view->isHidden() && !IsHiddenByBlock(view)) {
-		_delays.emplace(view->data()->fullId(), _delays.size() * kMessageDelay);
+	const auto id = view->data()->fullId();
+	if ((_loaded.remove(id) || _opening)
+		&& !_starts.contains(id)
+		&& !view->isHidden() && !IsHiddenByBlock(view)) {
+		_batch.push_back(id);
 	}
 }
 
 void MessageReveal::start(not_null<Ui::RpWidget*> list, bool loadedEmpty) {
-	// Wait for history without animating later arrivals in a loaded empty chat.
-	_pending = _delays.empty() && !loadedEmpty;
-	if (_delays.empty()) {
+	_checkLoaded = false;
+	if (!acceptsLoads()) {
+		_opening = false;
+		_elapsed.stop();
+		_starts.clear();
+		_loaded.clear();
+		_batch.clear();
+		_invalidate(true);
 		return;
 	}
-	const auto duration = (int(_delays.size()) - 1) * kMessageDelay
-		+ kMessageDuration;
-	_elapsed.start([this, list, duration](float64 elapsed) {
-		if (elapsed >= duration) {
-			_delays.clear();
+	_opening = _opening && _batch.empty() && !loadedEmpty;
+	if (_batch.empty()) {
+		return;
+	}
+	// A second page can arrive while the first is still fading in. Preserve
+	// the running timeline and stagger only the newly visible rows.
+	const auto continuing = !_starts.empty();
+	const auto now = _elapsed.value(0.);
+	auto next = now;
+	for (const auto id : _batch) {
+		_starts.emplace(id, next);
+		next += kMessageDelay;
+	}
+	_batch.clear();
+	auto until = now;
+	for (const auto &[id, start] : _starts) {
+		until = std::max(until, start + kMessageDuration);
+	}
+	_elapsed.start([this, list, until](float64 elapsed) {
+		if (elapsed >= until) {
+			_starts.clear();
 			_elapsed.stop();
+		} else {
+			// Continuous scrolling may keep extending the same animation.
+			for (auto i = begin(_starts); i != end(_starts);) {
+				if (i->second + kMessageDuration <= elapsed) {
+					i = _starts.erase(i);
+				} else {
+					++i;
+				}
+			}
 		}
 		list->update();
-	}, 0., float64(duration), duration, anim::linear);
+		_invalidate(_starts.empty());
+	}, now, until, crl::time(std::ceil(until - now)), anim::linear);
+	_invalidate(!continuing);
 }
 
 float64 MessageReveal::opacity(not_null<const Element*> view) const {
-	if (_delays.empty()) {
+	// Panel snapshots can be taken before the list gets its first paint.
+	if (_opening
+		|| (!_loaded.empty() && _loaded.contains(view->data()->fullId()))) {
+		return 0.;
+	} else if (_starts.empty()) {
 		return 1.;
 	}
-	const auto i = _delays.find(view->data()->fullId());
-	if (i == _delays.end()) {
+	const auto i = _starts.find(view->data()->fullId());
+	if (i == _starts.end()) {
 		return 1.;
 	}
 	const auto elapsed = _elapsed.value(i->second + kMessageDuration) - i->second;

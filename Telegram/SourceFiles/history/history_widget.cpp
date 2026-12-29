@@ -3879,6 +3879,11 @@ void HistoryWidget::showHistory(
 
 		_list = _scroll->setOwnedWidget(
 			object_ptr<HistoryInner>(this, _scroll, controller(), _history));
+		_list->messageReveal().setup(this, [this](bool changed) {
+			if (HistoryView::BlurEffectsEnabled(this)) {
+				invalidateBlurBackdrop(changed);
+			}
+		});
 		_list->heightValue() | rpl::on_next([=] {
 			invalidateBlurBackdrop();
 		}, _list->lifetime());
@@ -7047,6 +7052,10 @@ HistoryView::ChatSnapshot HistoryWidget::grabForChatSwitch(
 }
 
 void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
+	if (_list) {
+		_list->messageReveal().request();
+		_list->update();
+	}
 	if (!previous.geometry.isEmpty()) {
 		_opening.replace(
 			this,
@@ -7056,9 +7065,6 @@ void HistoryWidget::animateChatOpening(HistoryView::ChatSnapshot previous) {
 			_field.data());
 	} else {
 		_opening.open([this] { positionSlidingPanels(); });
-	}
-	if (_list) {
-		_list->revealMessages();
 	}
 }
 
@@ -12973,7 +12979,7 @@ HistoryView::BlurBackdrop HistoryWidget::renderBlurBackdrop(
 				_list, true, p.worldTransform());
 #endif
 			_list->paintBackdrop(p, clip);
-		});
+		}, _list->messageReveal().animating());
 }
 
 float HistoryWidget::composeBlurStrength() const {

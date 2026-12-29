@@ -100,8 +100,18 @@ private:
 
 class MessageReveal final {
 public:
+	void setup(not_null<QWidget*> section, Fn<void(bool)> invalidate);
 	void request();
-	[[nodiscard]] bool pending() const { return _pending; }
+	[[nodiscard]] bool acceptsLoads() const;
+	void loaded(FullMsgId id);
+	void forget(FullMsgId id);
+	void viewportChanged();
+	[[nodiscard]] bool pending() const { return _opening || _checkLoaded; }
+	[[nodiscard]] bool animating() const { return _opening || !_starts.empty(); }
+	[[nodiscard]] QRect area(
+		not_null<QWidget*> list,
+		int visibleTop,
+		int visibleBottom) const;
 	void add(not_null<const Element*> view);
 	void start(not_null<Ui::RpWidget*> list, bool loadedEmpty);
 	[[nodiscard]] float64 opacity(not_null<const Element*> view) const;
@@ -111,8 +121,13 @@ public:
 		const Ui::ChatPaintContext &context) const;
 
 private:
-	bool _pending = false;
-	base::flat_map<FullMsgId, crl::time> _delays;
+	QWidget *_section = nullptr;
+	Fn<void(bool)> _invalidate;
+	bool _opening = false;
+	bool _checkLoaded = false;
+	base::flat_set<FullMsgId> _loaded;
+	std::vector<FullMsgId> _batch;
+	base::flat_map<FullMsgId, float64> _starts;
 	Ui::Animations::Simple _elapsed;
 };
 

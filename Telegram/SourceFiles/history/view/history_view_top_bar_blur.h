@@ -106,7 +106,8 @@ public:
 		QPoint origin,
 		float strength,
 		not_null<Ui::ChatTheme*> theme,
-		Fn<void(Painter&, QRect)> content);
+		Fn<void(Painter&, QRect)> content,
+		bool animating = false);
 	void paint(
 		Painter &p,
 		QRect area,

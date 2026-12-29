@@ -853,9 +853,24 @@ bool HistoryInner::hasSelectRestriction() const {
 	return true;
 }
 
+void HistoryInner::trackLoadedMessages(
+		not_null<PeerData*> peer,
+		const QVector<MTPMessage> &messages) {
+	if (!_reveal.acceptsLoads() || messages.isEmpty()) {
+		return;
+	}
+	for (const auto &message : messages) {
+		const auto id = FullMsgId(peer->id, IdFromMessage(message));
+		if (IsServerMsgId(id.msg) && !viewByItem(session().data().message(id))) {
+			_reveal.loaded(id);
+		}
+	}
+}
+
 void HistoryInner::messagesReceived(
 		not_null<PeerData*> peer,
 		const QVector<MTPMessage> &messages) {
+	trackLoadedMessages(peer, messages);
 	if (_thanosController && !messages.isEmpty()) {
 		_thanosController->notePrependBaseline(historyHeight());
 	}
@@ -886,6 +901,7 @@ void HistoryInner::messagesReceived(
 void HistoryInner::messagesReceivedDown(
 		not_null<PeerData*> peer,
 		const QVector<MTPMessage> &messages) {
+	trackLoadedMessages(peer, messages);
 	if (_history->peer == peer) {
 		const auto oldLoaded = _migrated
 			&& _history->isEmpty()
@@ -1530,7 +1546,7 @@ void HistoryInner::paintBackdrop(Painter &p, QRect clip) {
 			p.translate(0, top);
 			context.translate(0, -top);
 			context.outbg = view->hasOutLayout();
-			view->draw(p, context);
+			_reveal.draw(p, view, context);
 			context.translate(0, top);
 			p.restore();
 			return true;
@@ -1543,7 +1559,11 @@ void HistoryInner::paintBackdrop(Painter &p, QRect clip) {
 			return false;
 		}
 		if (top + st::msgPhotoSize > clip.y()) {
-			paintUserpic(p, view, top, true);
+			const auto opacity = _reveal.opacity(view);
+			if (opacity > 0.) {
+				const auto fade = ScopedPainterOpacity(p, opacity);
+				paintUserpic(p, view, top, true);
+			}
 		}
 		return true;
 	}, clip);
@@ -1567,11 +1587,6 @@ void HistoryInner::collectSnowTargets(Ui::SnowDrift &snow) {
 		}
 		return true;
 	});
-}
-
-void HistoryInner::revealMessages() {
-	_reveal.request();
-	update();
 }
 
 void HistoryInner::paintEvent(QPaintEvent *e) {
@@ -1599,6 +1614,8 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	const auto historyDisplayedEmpty = _history->isDisplayedEmpty()
 		&& (!_migrated || _migrated->isDisplayedEmpty());
 	if (_reveal.pending()) {
+		const auto area = _reveal.area(
+			this, _visibleAreaTop, _visibleAreaBottom);
 		enumerateItems<EnumItemsDirection::BottomToTop>([&](
 				not_null<Element*> view,
 				int top,
@@ -1607,7 +1624,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 				_reveal.add(view);
 			}
 			return true;
-		});
+		}, area.y(), area.y() + area.height());
 		_reveal.start(this, historyDisplayedEmpty
 			&& _history->loadedAtTop()
 			&& _history->loadedAtBottom());
@@ -2669,6 +2686,7 @@ void HistoryInner::performDrag() {
 }
 
 void HistoryInner::itemRemoved(not_null<const HistoryItem*> item) {
+	_reveal.forget(item->fullId());
 	if (_pinnedItem == item) {
 		_pinnedItem = nullptr;
 	}
@@ -4865,6 +4883,7 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	auto scrolledUp = (top < _visibleAreaTop);
 	_visibleAreaTop = top;
 	_visibleAreaBottom = bottom;
+	_reveal.viewportChanged();
 	markReadMetricsStale();
 
 	// if history has pending resize events we should not update scrollTopItem

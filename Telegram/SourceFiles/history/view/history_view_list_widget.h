@@ -648,7 +648,7 @@ public:
 	~ListWidget();
 
 	[[nodiscard]] int itemTop(not_null<const Element*> view) const;
-	void revealMessages();
+	[[nodiscard]] HistoryView::MessageReveal &messageReveal() { return _reveal; }
 	void paintBackdrop(Painter &p, QRect clip);
 
 protected:

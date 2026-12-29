@@ -267,7 +267,7 @@ public:
 	// updates history->scrollTopItem/scrollTopOffset
 	void visibleAreaUpdated(int top, int bottom);
 	void collectSnowTargets(Ui::SnowDrift &snow);
-	void revealMessages();
+	[[nodiscard]] HistoryView::MessageReveal &messageReveal() { return _reveal; }
 	void paintBackdrop(Painter &p, QRect clip);
 
 	int historyHeight() const;
@@ -335,6 +335,10 @@ protected:
 	void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
+	void trackLoadedMessages(
+		not_null<PeerData*> peer,
+		const QVector<MTPMessage> &messages);
+
 	friend class Tgw::ListSelection;
 	friend class Tgw::ListTouch;
 

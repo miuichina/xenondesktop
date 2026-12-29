@@ -992,10 +992,15 @@ void ListWidget::refreshRows(const Data::MessagesSlice &old) {
 	_items.reserve(_slice.ids.size());
 	std::swap(_views, _viewsCapacity);
 	auto nearestIndex = -1;
+	const auto trackLoaded = _reveal.acceptsLoads();
 	const auto pushItem = [&](const FullMsgId &fullId) {
 		if (const auto item = session().data().message(fullId)) {
 			if (_slice.nearestToAround == fullId) {
 				nearestIndex = int(_items.size());
+			}
+			if (trackLoaded && item->isRegular() && IsServerMsgId(item->id)
+				&& !_viewsCapacity.contains(item) && !item->isSponsored()) {
+				_reveal.loaded(fullId);
 			}
 			const auto view = enforceViewForItem(item, _viewsCapacity);
 			_items.push_back(view);
@@ -1024,6 +1029,8 @@ void ListWidget::refreshRows(const Data::MessagesSlice &old) {
 		: std::min(addedToEndCount, int(_items.size()));
 	for (auto e = end(_items), i = e - revealCount; i != e; ++i) {
 		const auto item = (*i)->data();
+		// Live arrivals already have Telegram's own insertion animation.
+		_reveal.forget(item->fullId());
 		const auto streamed = item->history()->streamedDraftsIfExists();
 		if (!item->isSponsored()
 			&& (!streamed || !streamed->hasFor(item))) {
@@ -1819,6 +1826,7 @@ void ListWidget::visibleTopBottomUpdated(
 	const auto scrolledUp = (visibleTop < _visibleTop);
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
+	_reveal.viewportChanged();
 	markReadMetricsStale();
 
 	// Unload userpics.
@@ -3573,7 +3581,7 @@ void ListWidget::paintBackdrop(Painter &p, QRect clip) {
 		p.translate(0, top);
 		auto local = context.translated(0, -top);
 		local.outbg = view->hasOutLayout();
-		view->draw(p, local);
+		_reveal.draw(p, view, local);
 		p.restore();
 		return true;
 	}, clip);
@@ -3602,11 +3610,6 @@ void ListWidget::collectSnowTargets(
 	});
 }
 
-void ListWidget::revealMessages() {
-	_reveal.request();
-	update();
-}
-
 void ListWidget::paintEvent(QPaintEvent *e) {
 	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
 	if (_readMetricsTracker) {
@@ -3618,6 +3621,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		_translateTracker->startBunch();
 	}
 	if (_reveal.pending()) {
+		const auto area = _reveal.area(this, _visibleTop, _visibleBottom);
 		enumerateItems<EnumItemsDirection::BottomToTop>([&](
 				not_null<Element*> view,
 				int top,
@@ -3626,7 +3630,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 				_reveal.add(view);
 			}
 			return true;
-		});
+		}, area);
 		_reveal.start(this, isEmpty());
 	}
 	const auto metricsStale = _readMetricsTracker
@@ -3905,7 +3909,7 @@ void ListWidget::paintUserpics(
 
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
-			const auto opacity = backdrop ? 1. : _reveal.opacity(view);
+			const auto opacity = _reveal.opacity(view);
 			if (opacity <= 0.) {
 				return true;
 			}
@@ -6668,6 +6672,9 @@ void ListWidget::aboutViewReplaced(const Element *was) {
 }
 
 void ListWidget::viewReplaced(not_null<const Element*> was, Element *now) {
+	if (!now) {
+		_reveal.forget(was->data()->fullId());
+	}
 	invalidateAccessibleElements();
 	if (_activeColumnsView == was.get()) {
 		_activeColumnsView = nullptr;

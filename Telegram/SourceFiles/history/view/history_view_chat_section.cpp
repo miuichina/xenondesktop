@@ -593,6 +593,11 @@ ChatWidget::ChatWidget(
 		this,
 		&controller->session(),
 		static_cast<ListDelegate*>(this)));
+	_inner->messageReveal().setup(this, [this](bool changed) {
+		if (BlurEffectsEnabled(this)) {
+			invalidateBlurBackdrop(changed);
+		}
+	});
 	_bottom->setChannelBarVisit(_inner.data());
 	_inner->lower();
 	_topBar->setBlurBackdrop([=] {
@@ -5259,6 +5264,8 @@ ChatSnapshot ChatWidget::grabForChatSwitch(ChatCapture mode) {
 }
 
 void ChatWidget::animateChatOpening(ChatSnapshot previous) {
+	_inner->messageReveal().request();
+	_inner->update();
 	if (!previous.geometry.isEmpty()) {
 		_opening.replace(
 			this,
@@ -5269,7 +5276,6 @@ void ChatWidget::animateChatOpening(ChatSnapshot previous) {
 	} else {
 		_opening.open([this] { positionSlidingPanels(); });
 	}
-	_inner->revealMessages();
 }
 
 int ChatWidget::bottomPanelOffset() const {
@@ -5473,7 +5479,7 @@ BlurBackdrop ChatWidget::renderBlurBackdrop(QRect area, float strength) {
 				_inner, true, p.worldTransform());
 #endif
 			_inner->paintBackdrop(p, clip);
-		});
+		}, _inner->messageReveal().animating());
 }
 
 void ChatWidget::invalidateBlurBackdrop(bool contentChanged) {
