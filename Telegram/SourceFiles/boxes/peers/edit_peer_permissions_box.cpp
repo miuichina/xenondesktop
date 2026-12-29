@@ -669,6 +669,8 @@ template <typename Flags>
 		ApplyDependencies(state->checkViews, dependencies, view);
 	};
 
+	auto highlightWidget = QPointer<Ui::RpWidget>();
+	const auto highlightFlags = descriptor.highlightFlags;
 	const auto addCheckbox = [&](
 			not_null<Ui::VerticalLayout*> verticalLayout,
 			bool isInner,
@@ -709,6 +711,9 @@ template <typename Flags>
 				const auto button = Ui::CreateChild<Ui::RippleButton>(
 					verticalLayout.get(),
 					st::defaultRippleAnimation);
+				if (descriptor.expandHighlighted && highlightFlags == flags) {
+					highlightWidget = button;
+				}
 				button->stackUnder(checkbox);
 				rpl::combine(
 					verticalLayout->widthValue(),
@@ -731,6 +736,9 @@ template <typename Flags>
 					rpl::single(entry.label),
 					st,
 					{ entry.icon });
+				if (highlightFlags && highlightFlags == flags) {
+					highlightWidget = button.get();
+				}
 				const auto toggle = Ui::CreateChild<Ui::RpWidget>(
 					button.get());
 
@@ -796,8 +804,6 @@ template <typename Flags>
 
 		return checkView;
 	};
-	auto highlightWidget = QPointer<Ui::RpWidget>();
-	const auto highlightFlags = descriptor.highlightFlags;
 	for (const auto &nestedWithLabel : descriptor.labels) {
 		Assert(!nestedWithLabel.nested.empty());
 
@@ -819,7 +825,9 @@ template <typename Flags>
 		}
 		if (wrap) {
 			const auto raw = wrap.data();
-			raw->hide(anim::type::instant);
+			const auto expand = highlightWidget
+				&& highlightWidget->parentWidget() == verticalLayout;
+			raw->toggle(expand, anim::type::instant);
 			const auto toggle = AddInnerToggle(
 				container,
 				st,
@@ -828,14 +836,10 @@ template <typename Flags>
 				*nestedWithLabel.nestingLabel,
 				std::nullopt,
 				{ nestedWithLabel.nested.front().icon });
-			if (highlightFlags && (sectionFlags & highlightFlags)) {
+			if (!highlightWidget && (sectionFlags & highlightFlags)) {
 				highlightWidget = toggle;
 			}
-			container->add(std::move(wrap));
-			container->widthValue(
-			) | rpl::on_next([=](int w) {
-				raw->resizeToWidth(w);
-			}, raw->lifetime());
+			container->add(std::move(wrap), style::al_justify);
 		}
 	}
 
@@ -1571,11 +1575,13 @@ EditFlagsControl<PowerSaving::Flags> CreateEditPowerSaving(
 		QWidget *parent,
 		PowerSaving::Flags flags,
 		rpl::producer<QString> forceDisabledMessage,
-		PowerSaving::Flags highlightFlags) {
+		PowerSaving::Flags highlightFlags,
+		bool expandHighlighted) {
 	auto widget = object_ptr<Ui::VerticalLayout>(parent);
 	auto descriptor = Settings::PowerSavingLabels();
 	descriptor.forceDisabledMessage = std::move(forceDisabledMessage);
 	descriptor.highlightFlags = highlightFlags;
+	descriptor.expandHighlighted = expandHighlighted;
 	auto result = CreateEditFlags(
 		widget.data(),
 		flags,

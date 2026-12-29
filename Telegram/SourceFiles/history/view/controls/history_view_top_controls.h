@@ -94,6 +94,7 @@ public:
 
 	[[nodiscard]] int height() const;
 	[[nodiscard]] rpl::producer<int> heightValue() const;
+	[[nodiscard]] int heightToAppear() const;
 
 private:
 	[[nodiscard]] Data::Thread *activeThread() const;

@@ -69,6 +69,7 @@ public:
 	Service();
 	~Service() override;
 	void check(bool manual, bool force = false);
+	[[nodiscard]] rpl::producer<CheckResult> checkExternal();
 	void preferencesChanged();
 	[[nodiscard]] rpl::producer<QString> status() const;
 
@@ -80,7 +81,7 @@ private:
 	void offer();
 	void download();
 	void fail();
-	void finish();
+	void finish(CheckResult result);
 
 	QNetworkAccessManager _network;
 	QTimer _timer;
@@ -89,6 +90,7 @@ private:
 	QPointer<Ui::GenericBox> _box;
 	UpdateChecker _checker;
 	rpl::variable<QString> _status;
+	rpl::event_stream<CheckResult> _checkResults;
 	Release _release;
 	bool _busy = false;
 	bool _manual = false;
@@ -155,6 +157,23 @@ void Service::preferencesChanged() {
 	}
 }
 
+rpl::producer<CheckResult> Service::checkExternal() {
+	if (Quitting()) {
+		return rpl::single(CheckResult::Failed);
+	} else if (_checker.state() == UpdateChecker::State::Ready) {
+		return rpl::single(CheckResult::Ready);
+	} else if (_downloading) {
+		return rpl::single(CheckResult::Downloading);
+	} else if (_box) {
+		return rpl::single(CheckResult::Available);
+	}
+	if (!_busy) {
+		_nextCheck = 0;
+		check(false);
+	}
+	return _checkResults.events() | rpl::take(1);
+}
+
 void Service::check(bool manual, bool force) {
 	if (_busy || _downloading || Quitting()) {
 		return;
@@ -166,7 +185,7 @@ void Service::check(bool manual, bool force) {
 		}
 		_checker.discard();
 	} else if (_box || _checker.state() == UpdateChecker::State::Ready) {
-		finish();
+		finish(_box ? CheckResult::Available : CheckResult::Ready);
 		return;
 	} else if (!manual && !AutomaticallyCheck()) {
 		return;
@@ -290,7 +309,7 @@ void Service::metadata(const QJsonArray &assets, const QString &prefix) {
 		if (!_force && (_release.commit == QLatin1String(CommitHash)
 			|| _release.version <= RunningUpdateVersion())) {
 			_status = tr::lng_xenon_update_latest(tr::now);
-			return finish();
+			return finish(CheckResult::Latest);
 		}
 		for (const auto &entry : assets) {
 			const auto asset = entry.toObject();
@@ -306,10 +325,10 @@ void Service::metadata(const QJsonArray &assets, const QString &prefix) {
 		} else if (!_manual && App().settings().readPref<QByteArray>(
 				kSkippedPreference) == _release.tag.toUtf8()) {
 			_status = tr::lng_xenon_update_skipped(tr::now);
-			return finish();
+			return finish(CheckResult::Available);
 		}
 		if (_force) {
-			finish();
+			finish(CheckResult::Downloading);
 			download();
 		} else {
 			compare(1);
@@ -351,9 +370,10 @@ void Service::compare(int page) {
 		} else if (_receivedCommits < _totalCommits) {
 			return compare(page + 1);
 		}
-		finish();
+		const auto install = AutomaticallyInstall() && !_manual;
+		finish(install ? CheckResult::Downloading : CheckResult::Available);
 		_status = tr::lng_xenon_update_available(tr::now);
-		if (AutomaticallyInstall() && !_manual) {
+		if (install) {
 			download();
 		} else {
 			offer();
@@ -400,7 +420,7 @@ void Service::offer() {
 			App().saveSettingsDelayed();
 			_status = tr::lng_xenon_update_skipped(tr::now);
 			box->closeBox();
-			finish();
+			finish(CheckResult::Available);
 		});
 	}));
 }
@@ -419,15 +439,16 @@ void Service::download() {
 
 void Service::fail() {
 	_status = tr::lng_xenon_update_failed(tr::now);
-	finish();
+	finish(CheckResult::Failed);
 }
 
-void Service::finish() {
+void Service::finish(CheckResult result) {
 	_busy = false;
 	_nextCheck = std::max(_nextCheck, qint64(base::unixtime::now()) + kInterval);
 	if (AutomaticallyCheck()) {
 		_timer.start(int(_nextCheck - base::unixtime::now()) * 1000);
 	}
+	_checkResults.fire_copy(result);
 }
 
 } // namespace
@@ -484,6 +505,10 @@ void CheckNow() {
 	if (Supported()) {
 		Instance().check(true);
 	}
+}
+
+rpl::producer<CheckResult> CheckExternal() {
+	return Instance().checkExternal();
 }
 
 void ForceUpdate() {

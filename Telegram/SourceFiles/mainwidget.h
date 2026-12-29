@@ -90,6 +90,7 @@ struct SectionShow;
 enum class Column;
 enum class SlideDirection;
 class HistoryHider;
+class UndoToast;
 struct SeparateId;
 struct SavedChat;
 } // namespace Window
@@ -123,6 +124,7 @@ public:
 	[[nodiscard]] Window::SeparateId windowId() const;
 	[[nodiscard]] bool isPrimary() const;
 	[[nodiscard]] bool isMainSectionShown() const;
+	[[nodiscard]] bool chatsSearchOpened() const;
 
 	[[nodiscard]] Dialogs::RowDescriptor resolveChatNext(
 		Dialogs::RowDescriptor from) const;
@@ -137,6 +139,10 @@ public:
 	void handleStartFiles(QStringList paths);
 
 	void windowShown();
+
+	[[nodiscard]] Window::UndoToast &undoToast() const {
+		return *_undoToast;
+	}
 
 	void dialogsToUp();
 	void checkActivation();
@@ -230,7 +236,9 @@ public:
 
 	bool notify_switchInlineBotButtonReceived(const QString &query, UserData *samePeerBot, MsgId samePeerReplyTo);
 
+	[[nodiscard]] Window::AbstractSectionWidget *chatColumn() const;
 	using FloatDelegate::floatPlayerAreaUpdated;
+	using FloatDelegate::floatPlayerAreaUpdates;
 
 	void stopAndClosePlayer();
 
@@ -238,6 +246,7 @@ public:
 	bool preventsCloseSection(
 		Fn<void()> callback,
 		const SectionShow &params) const;
+	[[nodiscard]] bool preventsLock(Fn<void()> callback) const;
 
 	void showNonPremiumLimitToast(bool download);
 
@@ -370,6 +379,7 @@ private:
 
 	const base::unique_qptr<Dialogs::Widget> _dialogs;
 	const base::unique_qptr<HistoryWidget> _history;
+	const std::unique_ptr<Window::UndoToast> _undoToast;
 	object_ptr<Window::SectionWidget> _firstSection = { nullptr };
 	object_ptr<Window::SectionWidget> _mainSection = { nullptr };
 	object_ptr<Window::SectionWidget> _thirdSection = { nullptr };

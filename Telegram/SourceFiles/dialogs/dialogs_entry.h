@@ -121,6 +121,10 @@ public:
 		FilterId filterId,
 		QChar letter,
 		not_null<Row*> row);
+	void setPendingClear(bool pending);
+	[[nodiscard]] bool pendingClear() const;
+	void setPendingRemoval(bool pending);
+	[[nodiscard]] bool pendingRemoval() const;
 	void updateChatListEntry();
 	void updateChatListEntryPostponed();
 	void updateChatListEntryHeight();
@@ -197,6 +201,8 @@ private:
 		IsSavedSublist = (1 << 3),
 		UpdatePostponed = (1 << 4),
 		InUnreadChangeBlock = (1 << 5),
+		PendingRemoval = (1 << 6),
+		PendingClear = (1 << 7),
 	};
 	friend inline constexpr bool is_flag_type(Flag) { return true; }
 	using Flags = base::flags<Flag>;
@@ -206,6 +212,7 @@ private:
 	[[nodiscard]] uint64 computeSortPosition(FilterId filterId) const;
 
 	void setChatListExistence(bool exists);
+	void refreshListVisibility();
 	Row *maybeMainChatListLink(FilterId filterId) const;
 
 	const not_null<Data::Session*> _owner;

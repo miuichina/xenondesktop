@@ -82,15 +82,20 @@ public:
 	[[nodiscard]] Data::SendError getErrorOnSend(
 		not_null<History*> history) const;
 
+	[[nodiscard]] auto webPageRequest() const
+	-> std::optional<MTPmessages_GetWebPagePreview>;
+	void applyWebPage(const MTPMessageMedia &media);
+
 	// interface for Layout:: usage
 	std::optional<Data::LocationPoint> getLocationPoint() const;
 	QString getLayoutTitle() const;
 	QString getLayoutDescription() const;
+	[[nodiscard]] QString photoTooltip() const;
 
 	~Result();
 
 private:
-	void createGame(not_null<Main::Session*> session);
+	[[nodiscard]] not_null<GameData*> createGame() const;
 	MTPWebDocument adjustAttributes(const MTPWebDocument &document);
 	MTPVector<MTPDocumentAttribute> adjustAttributes(
 		const MTPVector<MTPDocumentAttribute> &document,
@@ -127,7 +132,6 @@ private:
 	QString _content_url;
 	DocumentData *_document = nullptr;
 	PhotoData *_photo = nullptr;
-	GameData *_game = nullptr;
 
 	std::unique_ptr<HistoryMessageMarkupData> _replyMarkup;
 

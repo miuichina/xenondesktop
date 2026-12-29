@@ -116,12 +116,14 @@ public:
 	void setGeometryWithTopMoved(const QRect &newGeometry, int topDelta);
 
 	void updateDragInScroll(bool inScroll);
+	void setUndoToastHeight(int height);
 
 	void showForum(
 		not_null<Data::Forum*> forum,
 		const Window::SectionShow &params);
 	void setInnerFocus(bool unfocusSearch = false);
 	[[nodiscard]] bool searchHasFocus() const;
+	[[nodiscard]] bool searchOpened() const;
 
 	[[nodiscard]] Data::Forum *openedForum() const;
 
@@ -267,7 +269,6 @@ private:
 	void updateFrozenAccountBar();
 	void updateControlsVisibility(bool fast = false);
 	[[nodiscard]] bool showingSuggestionsDuringWidthAnimation() const;
-	[[nodiscard]] bool searchHidesTopBarContent() const;
 	void updateTopBarActionsVisibility(anim::type animated);
 	void updateLoadMoreChatsVisibility();
 	void updateStoriesVisibility(anim::type animated
@@ -280,7 +281,7 @@ private:
 	void invalidateBlurBackdrop(bool contentChanged = true);
 	void refreshTopBars();
 	void showSearchInTopBar(anim::type animated);
-	void checkUpdateStatus();
+	void checkUpdateStatus(bool ready, std::optional<int> percent);
 	void openBotMainApp(not_null<UserData*> bot);
 	void changeOpenedSubsection(
 		FnMut<void()> change,
@@ -421,6 +422,7 @@ private:
 	Ui::Animations::Simple _scrollToTopShown;
 	object_ptr<Ui::JumpDownButton> _scrollToTop;
 	bool _scrollToTopIsShown = false;
+	int _undoToastHeight = 0;
 	bool _forumSearchRequested = false;
 	HashOrCashtag _searchHashOrCashtag = {};
 	bool _searchWithPostsPreview = false;

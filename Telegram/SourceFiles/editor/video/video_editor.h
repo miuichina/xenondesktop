@@ -75,9 +75,17 @@ public:
 	[[nodiscard]] bool edited() const;
 
 private:
+	enum class GifState {
+		Pending,
+		Allowed,
+		TooLarge,
+		Unavailable,
+	};
+
 	void setupStreaming();
 	void setupControls();
 	void setupGifButton();
+	void refreshGifButton();
 	void showGifTooltip();
 	void hideGifTooltip();
 	void setupTimeline();
@@ -138,7 +146,7 @@ private:
 	crl::time _till = 0;
 	crl::time _cover = 0;
 	bool _gif = false;
-	bool _gifAllowed = true;
+	GifState _gifState = GifState::Pending;
 
 	std::unique_ptr<SegmentPlayer> _player;
 	base::unique_qptr<Crop> _crop;

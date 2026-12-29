@@ -32,6 +32,7 @@ public:
 
 	void setText(const QString &text);
 	void setProgress(float64 progress);
+	void setUpdateProgress(std::optional<int> percent);
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -40,6 +41,7 @@ protected:
 
 private:
 	void radialAnimationCallback();
+	void paintUpdateIcon(QPainter &p, QPoint position);
 
 	QString _text;
 	const style::FlatButton &_st;
@@ -51,6 +53,7 @@ private:
 	Ui::Animations::Simple _progressAnimation;
 	float64 _progress = -1.;
 
+	std::optional<int> _percent;
 	QImage _textIcon;
 
 };

@@ -81,6 +81,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "base/options.h"
 #include "base/unixtime.h"
+#include "history/view/controls/history_view_agent_model.h"
 #include "support/support_helper.h"
 
 #include "styles/style_chat.h"
@@ -455,6 +456,17 @@ void TopBarWidget::connectingAnimationCallback() {
 
 void TopBarWidget::refreshLang() {
 	InvokeQueued(this, [this] { updateControlsGeometry(); });
+}
+
+bool TopBarWidget::startCall() {
+	if (!window()->isActiveWindow()
+		|| !_call->isVisible()
+		|| showSelectedActions()
+		|| _searchMode) {
+		return false;
+	}
+	call({});
+	return true;
 }
 
 void TopBarWidget::call(Calls::StartOutgoingCallArgs args) {
@@ -1297,6 +1309,12 @@ void TopBarWidget::setActiveChat(
 			) | rpl::on_next([=] {
 				updateControlsVisibility();
 				updateControlsGeometry();
+			}, _activeChatLifetime);
+
+			Controls::AgentChatStateValue(
+				peer
+			) | rpl::on_next([=] {
+				updateOnlineDisplay();
 			}, _activeChatLifetime);
 
 			if (const auto channel = peer->asChannel()) {
@@ -2330,10 +2348,14 @@ void TopBarWidget::updateOnlineDisplay() {
 	const auto now = base::unixtime::now();
 	bool titlePeerTextOnline = false;
 	if (const auto user = peer->asUser()) {
+		const auto agentStatus = Controls::AgentModelStatusText(
+			Controls::LookupAgentChatState(user).model);
 		if (session().supportMode()
 			&& !session().supportHelper().infoCurrent(user).text.empty()) {
 			text = QString::fromUtf8("\xe2\x9a\xa0\xef\xb8\x8f check info");
 			titlePeerTextOnline = false;
+		} else if (!agentStatus.isEmpty()) {
+			text = agentStatus;
 		} else {
 			text = Data::OnlineText(user, now);
 			titlePeerTextOnline = Data::OnlineTextActive(user, now);

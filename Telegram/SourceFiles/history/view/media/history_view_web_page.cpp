@@ -983,7 +983,7 @@ void WebPage::unloadHeavyPart() {
 }
 
 void WebPage::draw(QPainter &p, const PaintContext &context) const {
-	if (width() < rect::m::sum::h(st::msgPadding) + 1) {
+	if (tooNarrowToPaint()) {
 		return;
 	}
 	const auto st = context.st;
@@ -1413,7 +1413,7 @@ void WebPage::draw(QPainter &p, const PaintContext &context) const {
 			p.setPen(stm->msgDateFg);
 			Ui::DrawTextLeft(
 				p,
-				st::msgPadding.left(),
+				outer.left(),
 				outer.y() + outer.height() + st::mediaInBubbleSkip,
 				width(),
 				attachAdditionalInfoText);
@@ -1469,7 +1469,7 @@ WebPage::HintData *WebPage::hintData() const {
 TextState WebPage::textState(QPoint point, StateRequest request) const {
 	auto result = TextState(_parent);
 
-	if (width() < rect::m::sum::h(st::msgPadding) + 1) {
+	if (tooNarrowToPaint()) {
 		return result;
 	}
 	const auto sponsored = sponsoredData();
@@ -1842,6 +1842,15 @@ TextForMimeData WebPage::selectedText(TextSelection selection) const {
 }
 
 QMargins WebPage::inBubblePadding() const {
+	if (_parent->bubbleless()) {
+		auto result = _parent->bubblePadding();
+		if (isBubbleBottom() && !additionalInfoString().isEmpty()) {
+			result.setBottom(result.bottom()
+				+ st::mediaInBubbleSkip
+				+ st::msgDateFont->height);
+		}
+		return result;
+	}
 	return {
 		st::msgPadding.left(),
 		isBubbleTop() ? st::msgPadding.left() : 0,

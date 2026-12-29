@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/calendar_box.h"
 #include "ui/boxes/choose_date_time.h"
 #include "ui/chat/attach/attach_prepare.h"
+#include "ui/controls/undo_shortcut.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
@@ -63,9 +64,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QMimeData>
 #include <QtCore/QStack>
+#include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QTextBlock>
-#include <QtGui/QClipboard>
 #include <QtWidgets/QApplication>
 
 namespace {
@@ -576,6 +577,7 @@ auto InitMessageFieldHandlers(MessageFieldHandlersArgs &&args)
 	const auto field = args.field;
 	Ui::TextInputAnimation::Attach(field);
 	const auto session = args.session;
+	Ui::RegisterUndoField(field->rawTextEdit());
 	field->setTagMimeProcessor(FieldTagMimeProcessor(
 		session,
 		args.allowPremiumEmoji,

@@ -209,7 +209,8 @@ DocumentData *Document::readFromStreamHelper(
 				MTP_int(height),
 				MTPint(), // preload_prefix_size
 				MTPdouble(), // video_start_ts
-				MTPstring())); // video_codec
+				MTPstring(), // video_codec
+				MTPVideoMessageDisplayMetadata())); // display_metadata
 		} else {
 			attributes.push_back(MTP_documentAttributeImageSize(
 				MTP_int(width),
@@ -233,14 +234,13 @@ DocumentData *Document::readFromStreamHelper(
 		// size letter ('s' or 'm') is lost, it was not saved in legacy.
 		return nullptr;
 	}
-	// A lazily opened collection can contain an older copy of a document
-	// already refreshed by a message, the server list or another collection.
-	if (type == AnimatedDocument) {
-		const auto existing = session->data().document(id);
-		if (existing->isGifv() && existing->hasRemoteLocation()
-			&& !existing->fileReference().isEmpty()) {
-			return existing;
-		}
+	const auto existing = session->data().document(id);
+	// A collection can be older than a GIF refreshed from a message.
+	if (existing->date || (type == AnimatedDocument
+		&& existing->isGifv()
+		&& existing->hasRemoteLocation()
+		&& !existing->fileReference().isEmpty())) {
+		return existing;
 	}
 	return session->data().document(
 		id,

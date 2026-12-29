@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_corner_buttons.h"
 #include "history/view/history_view_top_bar_blur.h"
 #include "history/view/history_view_list_widget.h"
+#include "history/history_drag_area.h"
 #include "history/history_item_helpers.h"
 #include "history/history_view_top_toast.h"
 #include "ui/controls/swipe_handler_data.h"
@@ -37,8 +38,7 @@ namespace Api {
 struct MessageToSend;
 struct SendOptions;
 struct SendAction;
-struct AlbumOrder;
-struct VideoCoverEdit;
+struct MediaEdit;
 struct ReadMetricTag;
 } // namespace Api
 
@@ -138,6 +138,7 @@ public:
 	}
 	Dialogs::RowDescriptor activeChat() const override;
 	bool preventsClose(Fn<void()> &&continueCallback) const override;
+	[[nodiscard]] bool preventsLock(Fn<void()> &&continueCallback) const;
 
 	bool hasTopBarShadow() const override {
 		return true;
@@ -355,6 +356,7 @@ private:
 	void positionSlidingPanels();
 	[[nodiscard]] int bottomPanelOffset() const;
 	void updateAdaptiveLayout();
+	void refreshBottomShadow();
 	void saveHistoryScrollState(const ListMemento &state);
 	void saveState(not_null<ChatMemento*> memento);
 	void setNewsPost(FullMsgId id);
@@ -429,9 +431,7 @@ private:
 		not_null<HistoryItem*> item,
 		Api::SendOptions options,
 		mtpRequestId *const saveEditMsgRequestId,
-		bool spoilered,
-		Api::VideoCoverEdit videoCover,
-		std::shared_ptr<Api::AlbumOrder> albumOrder);
+		Api::MediaEdit mediaEdit);
 	void chooseAttach(std::optional<bool> overrideSendImagesAsPhotos);
 	[[nodiscard]] SendMenu::Details sendMenuDetails() const override;
 	bool processChosenSticker(ChatHelpers::FileChosen &&chosen) override;
@@ -481,7 +481,6 @@ private:
 	void botCallbackSent(not_null<HistoryItem*> item);
 	[[nodiscard]] bool kbWasHidden() const;
 	[[nodiscard]] bool lastForceReplyReplied(const FullMsgId &replyTo) const;
-	[[nodiscard]] bool lastForceReplyReplied() const;
 	bool cancelReply(bool lastKeyboardUsed = false);
 	void sendBotCommand(
 		Bot::SendCommandRequest request,
@@ -605,6 +604,7 @@ private:
 	BlurBackdrop _blurBackdrop;
 	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
 	object_ptr<Ui::PlainShadow> _topBarShadow;
+	base::unique_qptr<Ui::PlainShadow> _bottomShadow;
 	object_ptr<Ui::InnerDropdown> _membersDropdown = { nullptr };
 	base::Timer _membersDropdownShowTimer;
 	std::unique_ptr<HistoryView::PaidReactionToast> _paidReactionToast;
@@ -619,6 +619,7 @@ private:
 	std::unique_ptr<ComposeControls> _composeControls;
 	std::unique_ptr<ComposeSearch> _composeSearch;
 	std::unique_ptr<HistoryView::BottomControls> _bottom;
+	DragArea::Areas _attachDragAreas;
 	std::unique_ptr<HistoryView::AboutView> _aboutView;
 	std::unique_ptr<EmptyPainter> _emptyPainter;
 	std::unique_ptr<SubsectionTabs> _subsectionTabs;

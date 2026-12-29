@@ -30,7 +30,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_editor.h"
 #include "styles/style_media_view.h"
 
-#include <QtCore/QFileInfo>
 #include <QtGui/QPainterPath>
 #include <QtGui/QtEvents>
 #include <QtWidgets/QApplication>
@@ -51,19 +50,9 @@ constexpr auto kResponsiveFramePreview = crl::time(24);
 constexpr auto kFramePreviewIdle = crl::time(140);
 constexpr auto kPreviewRecoveryFrames = 8;
 
-constexpr auto kMaxGifSize = 10 * 1024 * 1024;
-
 constexpr auto kCanvasZoomMin = 0.5;
 constexpr auto kCanvasZoomMax = 4.;
 constexpr auto kCanvasWheelZoomBase = 1.0015;
-
-[[nodiscard]] int64 SourceSize(
-		const QString &path,
-		const QByteArray &content) {
-	return path.isEmpty()
-		? int64(content.size())
-		: QFileInfo(path).size();
-}
 
 class ControlsBar final : public Ui::RpWidget {
 public:
@@ -228,7 +217,6 @@ VideoEditor::VideoEditor(
 	SegmentPlayerOptions{ .keepAlpha = _data.webmSticker })) {
 	_geometry = _initial.geometry;
 	_gif = _initial.gif;
-	_gifAllowed = (SourceSize(_path, _content) <= kMaxGifSize);
 	_geometry.cropType = _data.editor.cropType;
 	_geometry.cropMode = _data.editor.cropMode;
 	if (_data.canvas && !_initial.canvasMediaRect.isEmpty()) {
@@ -402,11 +390,18 @@ void VideoEditor::setupSizeEstimate() {
 		return;
 	}
 	const auto path = _path;
+	const auto content = _content;
 	crl::async([=, weak = base::make_weak(this)] {
-		auto info = Media::Encode::ProbeSource(path);
+		auto info = Media::Encode::ProbeSource(path, content);
 		crl::on_main(weak, [=, info = std::move(info)]() mutable {
 			_source = std::move(info);
-			refreshSizeEstimate();
+			if (_gifButton && _source.empty()) {
+				_gifState = GifState::Unavailable;
+				_gifTooltip = nullptr;
+				refreshGifButton();
+			} else {
+				refreshSizeEstimate();
+			}
 		});
 	});
 }
@@ -415,22 +410,45 @@ void VideoEditor::refreshSizeEstimate() {
 	if (!_timeline || _source.empty()) {
 		return;
 	}
-	const auto modifications = collect();
-	const auto transcoded = _data.transcodeAlways
-		|| VideoEdited(
-			modifications,
-			_dimensions,
-			_duration,
-			_source.hasAudio);
-	const auto bytes = transcoded
-		? Media::Encode::EstimateTranscodedSize(
+	auto modifications = collect();
+	modifications.till = CutTill(modifications.till, _duration);
+	const auto transcode = [&] {
+		return _data.transcodeAlways
+			|| (modifications.gif && _data.transcodeForGif)
+			|| VideoEdited(
+				modifications,
+				_dimensions,
+				_duration,
+				_source.hasAudio,
+				_source.fileSize);
+	};
+	const auto estimate = [&] {
+		return Media::Encode::EstimateTranscodedSize(
 			ComposeVideoSource(_path, modifications, _data, false),
-			_source)
-		: _source.fileSize;
+			_source);
+	};
+	const auto transcoded = transcode();
+	const auto bytes = transcoded ? estimate() : _source.fileSize;
 	_timeline->setSizeLabel((bytes > 0)
 		? ((transcoded ? QString::fromUtf8("~") : QString())
 			+ Ui::FormatSizeText(bytes))
 		: QString());
+	if (_gifButton) {
+		modifications.gif = true;
+		const auto gifBytes = _gif
+			? bytes
+			: transcode() ? estimate() : _source.fileSize;
+		const auto state = (gifBytes <= 0)
+			? GifState::Unavailable
+			: (gifBytes > kMaxGifSize)
+			? GifState::TooLarge
+			: GifState::Allowed;
+		if (_gifState != state) {
+			_gifState = state;
+			_gifTooltip = nullptr;
+			refreshGifButton();
+		}
+	}
 }
 
 void VideoEditor::refreshQualityLevels() {
@@ -499,9 +517,7 @@ void VideoEditor::setupControls() {
 		bar->heightValue() | rpl::skip(1) | rpl::on_next([=] {
 			applyGeometry();
 		}, bar->lifetime());
-		bar->submits() | rpl::on_next([=] {
-			_done.fire(collect());
-		}, bar->lifetime());
+		bar->submits() | rpl::on_next([=] { confirm(); }, bar->lifetime());
 		bar->cancels() | rpl::on_next([=] {
 			setFocus();
 		}, bar->lifetime());
@@ -636,36 +652,26 @@ void VideoEditor::setupControls() {
 }
 
 void VideoEditor::setupGifButton() {
-	if (!_gifButton) {
-		return;
-	}
-	const auto refresh = [=] {
-		const auto icon = _gif
-			? &st::videoEditorGifIconActive
-			: nullptr;
-		_gifButton->setIconOverride(icon, icon);
-	};
-	refresh();
+	refreshGifButton();
 	_gifButton->setClickedCallback([=] {
-		if (!_gifAllowed) {
+		if (_gifButton->isDisabled()) {
 			return;
 		}
 		_gif = !_gif;
-		refresh();
+		refreshGifButton();
 		refreshSizeEstimate();
 	});
-	if (_gifAllowed) {
-		return;
-	}
-	_gifButton->setDisabled(true);
-	_gifButton->setIconColorOverride(st::photoEditorButtonIconFgInactive->c);
-	base::install_event_filter(_gifButton, [](not_null<QEvent*> e) {
-		const auto type = e->type();
-		return (type == QEvent::MouseButtonPress
-			|| type == QEvent::MouseButtonDblClick)
-			? base::EventFilterResult::Cancel
-			: base::EventFilterResult::Continue;
-	}, _gifButton->lifetime());
+	base::install_event_filter(
+		_gifButton,
+		[=](not_null<QEvent*> e) {
+			const auto type = e->type();
+			return _gifButton->isDisabled()
+				&& (type == QEvent::MouseButtonPress
+					|| type == QEvent::MouseButtonDblClick)
+					? base::EventFilterResult::Cancel
+					: base::EventFilterResult::Continue;
+		},
+		_gifButton->lifetime());
 	_gifButton->events() | rpl::on_next([=](not_null<QEvent*> e) {
 		const auto type = e->type();
 		if (type == QEvent::Enter) {
@@ -676,8 +682,23 @@ void VideoEditor::setupGifButton() {
 	}, _gifButton->lifetime());
 }
 
+void VideoEditor::refreshGifButton() {
+	const auto icon = _gif ? &st::videoEditorGifIconActive : nullptr;
+	const auto disabled = !_gif && _gifState != GifState::Allowed;
+	_gifButton->setIconOverride(icon, icon);
+	_gifButton->setDisabled(disabled);
+	_gifButton->setIconColorOverride(disabled
+		? std::optional(st::photoEditorButtonIconFgInactive->c)
+		: std::nullopt);
+	if (_gifState == GifState::Allowed || !_gifButton->isOver()) {
+		hideGifTooltip();
+	} else {
+		showGifTooltip();
+	}
+}
+
 void VideoEditor::showGifTooltip() {
-	if (_gifAllowed || !_gifButton) {
+	if (_gifState == GifState::Allowed || !_gifButton) {
 		return;
 	}
 	if (!_gifTooltip) {
@@ -685,17 +706,21 @@ void VideoEditor::showGifTooltip() {
 		if (!parent) {
 			return;
 		}
-		const auto text = tr::marked(tr::lng_video_editor_gif_too_large(
-			tr::now,
-			lt_size,
-			(QString::number(kMaxGifSize / (1024 * 1024))
-				+ ' '
-				+ tr::lng_size_megabytes(tr::now))));
+		const auto text = (_gifState == GifState::Pending)
+			? tr::lng_profile_loading(tr::now)
+			: (_gifState == GifState::Unavailable)
+			? tr::lng_edit_media_invalid_file(tr::now)
+			: tr::lng_video_editor_gif_too_large(
+				tr::now,
+				lt_size,
+				(QString::number(kMaxGifSize / (1024 * 1024))
+					+ ' '
+					+ tr::lng_size_megabytes(tr::now)));
 		_gifTooltip = base::make_unique_q<Ui::ImportantTooltip>(
 			parent,
 			Ui::MakeNiceTooltipLabel(
 				parent,
-				rpl::single(text),
+				rpl::single(tr::marked(text)),
 				st::videoEditorGifTooltipMaxWidth,
 				st::defaultImportantTooltipLabel),
 			st::defaultImportantTooltip);
@@ -1529,6 +1554,10 @@ void VideoEditor::confirm() {
 		return;
 	}
 	_timeline->commitPendingEdit();
+	if (_gifButton && _gif && _gifState != GifState::Allowed) {
+		showGifTooltip();
+		return;
+	}
 	_done.fire(collect());
 }
 

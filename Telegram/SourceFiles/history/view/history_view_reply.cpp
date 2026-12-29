@@ -44,10 +44,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_dialogs.h"
 #include "styles/style_polls.h"
 
+#include <QtCore/QTextBoundaryFinder>
+
 namespace HistoryView {
 namespace {
 
 constexpr auto kNonExpandedLinesLimit = 5;
+constexpr auto kPlainTextLimit = 300;
 
 [[nodiscard]] QImage MakeTaskImage() {
 	const auto diameter = st::normalFont->ascent;
@@ -130,6 +133,69 @@ template <typename PaintShape>
 		p.setBrush(white);
 		p.drawRoundedRect(rect, line * 2, line * 2);
 	});
+}
+
+[[nodiscard]] int CutPosition(const QString &text, int limit) {
+	auto finder = QTextBoundaryFinder(QTextBoundaryFinder::Grapheme, text);
+	finder.setPosition(limit);
+	return finder.isAtBoundary()
+		? limit
+		: std::max(int(finder.toPreviousBoundary()), 0);
+}
+
+[[nodiscard]] TextWithEntities PlainText(const TextWithEntities &text) {
+	auto result = Ui::Text::Filtered(
+		text,
+		{ EntityType::CustomEmoji, EntityType::Spoiler });
+	if (result.text.size() > kPlainTextLimit) {
+		result = Ui::Text::Mid(
+			result,
+			0,
+			CutPosition(result.text, kPlainTextLimit));
+		result.append(Ui::kQEllipsis);
+	}
+	return result;
+}
+
+[[nodiscard]] bool PreparePlainIcon(
+		TextWithEntities &text,
+		bool picture,
+		bool voice) {
+	const auto &list = text.entities;
+	const auto i = ranges::find_if(list, [](const EntityInText &entity) {
+		return (entity.type() == EntityType::CustomEmoji)
+			&& !Data::ParseCustomEmojiData(entity.data());
+	});
+	const auto found = (i != list.end());
+	const auto leading = found && !i->offset();
+	if (found && (picture || voice)) {
+		auto from = i->offset();
+		auto till = from + i->length();
+		if (voice) {
+			if (till < text.text.size() && text.text[till].isSpace()) {
+				++till;
+			} else if (from > 0 && text.text[from - 1].isSpace()) {
+				--from;
+			}
+		}
+		text = Ui::Text::Mid(text, 0, from).append(
+			Ui::Text::Mid(text, till));
+	}
+	if (voice && !picture) {
+		text = Ui::Text::IconEmoji(
+			&st::plainReplyVoiceIcon
+		).append(std::move(text));
+	}
+	return !picture && (voice || leading);
+}
+
+[[nodiscard]] QString StateText(not_null<const HistoryMessageReply*> data) {
+	const auto &fields = data->fields();
+	return ((fields.messageId || fields.storyId) && !data->unavailable())
+		? tr::lng_profile_loading(tr::now)
+		: fields.storyId
+		? tr::lng_deleted_story(tr::now)
+		: tr::lng_deleted_message(tr::now);
 }
 
 } // namespace
@@ -398,6 +464,9 @@ void Reply::update(
 		: nullptr;
 	const auto story = data->resolvedStory.get();
 	const auto externalMedia = fields.externalMedia.get();
+	const auto previewMedia = message ? media : externalMedia;
+	const auto hasMediaPreview = previewMedia
+		&& previewMedia->hasReplyPreview();
 	_colorPeer = blocked
 		? nullptr
 		: message
@@ -416,12 +485,15 @@ void Reply::update(
 		: (messagePoll && fields.pollOption.isEmpty())
 		? &messagePoll->attachedMedia
 		: nullptr;
+	const auto plain = view->bubbleless();
+	const auto pollPreview = pollMediaPtr
+		&& (pollMediaPtr->photo
+			|| (pollMediaPtr->document
+				&& (!plain || pollMediaPtr->document->hasThumbnail())));
 	const auto hasPreview = !blocked && !restricted
 		&& ((story && story->hasReplyPreview())
-			|| (media && media->hasReplyPreview())
-			|| (externalMedia && externalMedia->hasReplyPreview())
-			|| (pollMediaPtr
-				&& (pollMediaPtr->photo || pollMediaPtr->document)));
+			|| hasMediaPreview
+			|| pollPreview);
 	_hasPreview = hasPreview ? 1 : 0;
 	_displaying = (blocked || data->displaying()) ? 1 : 0;
 	_multiline = (!blocked && data->multiline()) ? 1 : 0;
@@ -435,7 +507,7 @@ void Reply::update(
 		.session = &view->history()->session(),
 		.repaint = repaint,
 	}));
-	const auto text = blocked
+	auto text = blocked
 		? TextWithEntities{ u"-"_q }
 		: (!_displaying && data->unavailable())
 		? TextWithEntities()
@@ -456,7 +528,9 @@ void Reply::update(
 		})).append(pollAnswer->text)
 		: messagePoll
 		? Ui::Text::Colorized(
-			Ui::Text::IconEmoji(&st::historyPollReplyIcon)
+			Ui::Text::IconEmoji(plain
+				? &st::dialogsMiniPollIcon
+				: &st::historyPollReplyIcon)
 		).append(messagePoll->question)
 		: (message && (restricted || quote.empty() || !fields.manualQuote))
 		? message->inReplyText()
@@ -464,7 +538,9 @@ void Reply::update(
 		? quote
 		: story
 		? Ui::Text::Colorized(
-			Ui::Text::IconEmoji(&st::historyReplyStoryIcon)
+			Ui::Text::IconEmoji(plain
+				? &st::dialogsMiniStoryIcon
+				: &st::historyReplyStoryIcon)
 		).append(story->inReplyText())
 		: externalMedia
 		? externalMedia->toPreview({
@@ -476,6 +552,30 @@ void Reply::update(
 			.ignoreTopic = true,
 		}).text
 		: TextWithEntities();
+	if (!_displaying
+		|| blocked
+		|| !hasMediaPreview
+		|| !previewMedia->hasSpoilerForPreview()) {
+		_spoiler = nullptr;
+	} else if (!_spoiler) {
+		_spoiler = std::make_unique<Ui::SpoilerAnimation>(repaint);
+	}
+	if (plain) {
+		const auto shown = message ? media : externalMedia;
+		const auto document = shown ? shown->document() : nullptr;
+		const auto voice = document && document->isVoiceMessage();
+		const auto quoted = !quote.empty()
+			&& (!message || fields.manualQuote);
+		// Written words can have icons of their own, for example formulas.
+		const auto label = task
+			|| messagePoll
+			|| (!quoted && (story || (shown && !shown->webpage())));
+		_plainIcon = (!blocked && _displaying
+			&& label
+			&& PreparePlainIcon(text, _hasPreview, voice)) ? 1 : 0;
+		updatePlain(view, data, text, helper.context());
+		return;
+	}
 	_text.setMarkedText(
 		st::defaultTextStyle,
 		text,
@@ -490,17 +590,42 @@ void Reply::update(
 
 	if (_displaying && !blocked) {
 		setLinkFrom(view, data);
-		if (!media
-			|| !media->hasReplyPreview()
-			|| !media->hasSpoilerForPreview()) {
-			_spoiler = nullptr;
-		} else if (!_spoiler) {
-			_spoiler = std::make_unique<Ui::SpoilerAnimation>(repaint);
-		}
 	} else {
 		_link = nullptr;
-		_spoiler = nullptr;
 	}
+}
+
+void Reply::updatePlain(
+		not_null<Element*> view,
+		not_null<HistoryMessageReply*> data,
+		const TextWithEntities &text,
+		const Ui::Text::MarkedContext &context) {
+	_ripple.animation = nullptr;
+	_expandable = 0;
+	if (_blocked) {
+		_name.setText(st::plainLineStyle, u"blocked"_q);
+		_link = nullptr;
+		_plainIcon = 0;
+	} else if (_displaying) {
+		updatePlainAuthor(view, data);
+		setLinkFrom(view, data);
+	} else {
+		_name.clear();
+		_colorPeer = nullptr;
+		_hiddenSenderColorIndexPlusOne = 0;
+		_link = nullptr;
+		_hasPreview = 0;
+	}
+	_hasBackgroundEmoji = hasBackgroundEmoji();
+	auto options = Ui::ItemTextServiceOptions();
+	if (_plainIcon) {
+		options.dir = Qt::LeftToRight;
+	}
+	_text.setMarkedText(
+		st::plainLineStyle,
+		_displaying ? PlainText(text) : tr::marked(StateText(data)),
+		options,
+		context);
 }
 
 bool Reply::expand() {
@@ -581,7 +706,7 @@ PeerData *Reply::sender(
 	const auto message = data->resolvedMessage.get();
 	if (const auto story = data->resolvedStory.get()) {
 		return story->peer();
-	} else if (!message) {
+	} else if (!message || data->fields().preferExternalSender) {
 		return _externalSender;
 	} else if (view->data()->Has<HistoryMessageForwarded>()) {
 		// Forward of a reply. Show reply-to original sender.
@@ -590,10 +715,7 @@ PeerData *Reply::sender(
 			return forwarded->originalSender;
 		}
 	}
-	if (const auto from = message->displayFrom()) {
-		return from;
-	}
-	return message->author().get();
+	return message->displayFrom();
 }
 
 QString Reply::senderName(
@@ -602,7 +724,8 @@ QString Reply::senderName(
 		bool shorten) const {
 	if (const auto peer = sender(view, data)) {
 		return senderName(peer, shorten);
-	} else if (!data->resolvedMessage) {
+	} else if (!data->resolvedMessage
+		|| data->fields().preferExternalSender) {
 		return data->fields().externalSenderName;
 	} else if (view->data()->Has<HistoryMessageForwarded>()) {
 		// Forward of a reply. Show reply-to original sender.
@@ -613,7 +736,7 @@ QString Reply::senderName(
 			return forwarded->originalHiddenSenderInfo->name;
 		}
 	}
-	return QString();
+	return data->resolvedMessage->displayHiddenSenderInfo()->name;
 }
 
 QString Reply::senderName(
@@ -629,14 +752,19 @@ bool Reply::isNameUpdated(
 	if (_blocked) {
 		return false;
 	}
-	if (hasBackgroundEmoji() != _hasBackgroundEmoji) {
+	const auto plain = view->bubbleless();
+	if (plain && !_displaying) {
+		return false;
+	} else if (hasBackgroundEmoji() != _hasBackgroundEmoji) {
 		return true;
 	}
-	if (const auto from = sender(view, data)) {
-		if (_nameVersion < from->nameVersion()) {
+	const auto from = sender(view, data);
+	const auto watched = (plain && !from) ? _colorPeer : from;
+	if (watched && _nameVersion < watched->nameVersion()) {
+		if (!plain) {
 			updateName(view, data, from);
-			return true;
 		}
+		return true;
 	}
 	return false;
 }
@@ -668,6 +796,7 @@ void Reply::updateName(
 		&& (externalPeer->isChat() || externalPeer->isMegagroup());
 	const auto originalNameAdded = !displayAsExternal
 		&& forwarded
+		&& !fields.preferExternalSender
 		&& !message->isDiscussionPost()
 		&& (forwarded->forwardOfForward()
 			|| (!message->showForwardsFromSender(forwarded)
@@ -726,14 +855,9 @@ void Reply::updateName(
 			st::normalFont->height);
 	_maxWidth = std::max(nameMaxWidth, optimalTextSize.width());
 	if (!_displaying) {
-		const auto unavailable = data->unavailable();
-		_stateText = ((fields.messageId || fields.storyId) && !unavailable)
-			? tr::lng_profile_loading(tr::now)
-			: fields.storyId
-			? tr::lng_deleted_story(tr::now)
-			: tr::lng_deleted_message(tr::now);
+		_stateText = StateText(data);
 		const auto phraseWidth = st::msgDateFont->width(_stateText);
-		_maxWidth = unavailable
+		_maxWidth = data->unavailable()
 			? phraseWidth
 			: std::max(_maxWidth, phraseWidth);
 	} else {
@@ -952,80 +1076,16 @@ void Reply::paint(
 	if (w > st::historyReplyPadding.left()) {
 		if (_displaying) {
 			if (hasPreview) {
-				const auto data = view->data()->Get<HistoryMessageReply>();
-				const auto message = data
-					? data->resolvedMessage.get()
-					: nullptr;
-				const auto media = message ? message->media() : nullptr;
-				const auto messagePoll = media ? media->poll() : nullptr;
-				const auto pollAnswer = (messagePoll
-						&& !data->fields().pollOption.isEmpty())
-					? messagePoll->answerByOption(
-						data->fields().pollOption)
-					: nullptr;
-				const auto pollMediaPtr = pollAnswer
-					? &pollAnswer->media
-					: (messagePoll
-						&& data->fields().pollOption.isEmpty())
-					? &messagePoll->attachedMedia
-					: nullptr;
-				const auto image = [&]() -> Image* {
-					if (pollMediaPtr) {
-						if (pollMediaPtr->photo) {
-							return pollMediaPtr->photo->getReplyPreview(
-								message);
-						} else if (pollMediaPtr->document) {
-							return pollMediaPtr->document->getReplyPreview(
-								message);
-						}
-					}
-					if (media) {
-						return media->replyPreview();
-					}
-					if (!data) {
-						return nullptr;
-					}
-					if (data->resolvedStory) {
-						return data->resolvedStory->replyPreview();
-					}
-					if (data->fields().externalMedia) {
-						return data->fields().externalMedia
-							->replyPreview();
-					}
-					return nullptr;
-				}();
-				if (image) {
-					auto to = style::rtlrect(
+				paintPreview(
+					p,
+					view,
+					context,
+					style::rtlrect(
 						x + st::historyReplyPreviewMargin.left(),
 						y + st::historyReplyPreviewMargin.top(),
 						st::historyReplyPreview,
 						st::historyReplyPreview,
-						w + 2 * x);
-					const auto preview = image->pixSingle(
-						image->size() / style::DevicePixelRatio(),
-						{
-							.colored = (context.selected()
-								? &st->msgStickerOverlay()
-								: nullptr),
-							.options = Images::Option::RoundSmall,
-							.outer = to.size(),
-						});
-					p.drawPixmap(to.x(), to.y(), preview);
-					const auto mediaEditor = (view->context()
-						== Context::MediaEditor);
-					if (_spoiler && !mediaEditor) {
-						view->clearCustomEmojiRepaint();
-						FillPreviewSpoiler(
-							p,
-							to,
-							preview,
-							Ui::DefaultImageSpoiler().frame(
-								_spoiler->index(
-									context.now,
-									pausedSpoiler)),
-							_spoilerCache);
-					}
-				}
+						w + 2 * x));
 			}
 			const auto textw = w
 				- st::historyReplyPadding.left()
@@ -1102,18 +1162,88 @@ void Reply::paint(
 	}
 }
 
+void Reply::paintPreview(
+		QPainter &p,
+		not_null<const Element*> view,
+		const Ui::ChatPaintContext &context,
+		QRect to) const {
+	const auto data = view->data()->Get<HistoryMessageReply>();
+	const auto message = data ? data->resolvedMessage.get() : nullptr;
+	const auto media = message ? message->media() : nullptr;
+	const auto messagePoll = media ? media->poll() : nullptr;
+	const auto pollAnswer = (messagePoll
+			&& !data->fields().pollOption.isEmpty())
+		? messagePoll->answerByOption(data->fields().pollOption)
+		: nullptr;
+	const auto pollMediaPtr = pollAnswer
+		? &pollAnswer->media
+		: (messagePoll && data->fields().pollOption.isEmpty())
+		? &messagePoll->attachedMedia
+		: nullptr;
+	const auto image = [&]() -> Image* {
+		if (pollMediaPtr) {
+			if (pollMediaPtr->photo) {
+				return pollMediaPtr->photo->getReplyPreview(message);
+			} else if (pollMediaPtr->document) {
+				return pollMediaPtr->document->getReplyPreview(message);
+			}
+		}
+		if (media) {
+			return media->replyPreview();
+		}
+		if (!data || message) {
+			return nullptr;
+		}
+		if (data->resolvedStory) {
+			return data->resolvedStory->replyPreview();
+		}
+		if (data->fields().externalMedia) {
+			return data->fields().externalMedia->replyPreview();
+		}
+		return nullptr;
+	}();
+	if (!image) {
+		return;
+	}
+	const auto args = Images::PrepareArgs{
+		.colored = (context.selected()
+			? &context.st->msgStickerOverlay()
+			: nullptr),
+		.options = Images::Option::RoundSmall,
+		.outer = to.size(),
+	};
+	const auto preview = view->bubbleless()
+		? image->pix(to.size(), args)
+		: image->pixSingle(image->size() / style::DevicePixelRatio(), args);
+	p.drawPixmap(to.x(), to.y(), preview);
+	const auto mediaEditor = (view->context() == Context::MediaEditor);
+	if (_spoiler && !mediaEditor) {
+		const auto paused = context.paused || On(PowerSaving::kChatSpoiler);
+		view->clearCustomEmojiRepaint();
+		FillPreviewSpoiler(
+			p,
+			to,
+			preview,
+			Ui::DefaultImageSpoiler().frame(
+				_spoiler->index(context.now, paused)),
+			_spoilerCache);
+	}
+}
+
 void Reply::createRippleAnimation(
 		not_null<const Element*> view,
-		QSize size) {
+		QSize size) const {
 	_ripple.animation = std::make_unique<Ui::RippleAnimation>(
 		st::defaultRippleAnimation,
 		Ui::RippleAnimation::RoundRectMask(
 			size,
 			st::messageQuoteStyle.radius),
 		[=] {
-			view->repaint(_ripple.lastPaintedPoint.isNull()
-				? QRect()
-				: QRect(_ripple.lastPaintedPoint, size));
+			const auto reply = view->Get<Reply>();
+			const auto point = reply
+				? reply->_ripple.lastPaintedPoint
+				: QPoint();
+			view->repaint(point.isNull() ? QRect() : QRect(point, size));
 		});
 }
 
@@ -1149,12 +1279,6 @@ TextWithEntities Reply::ComposePreviewName(
 		not_null<History*> history,
 		not_null<HistoryItem*> to,
 		const FullReplyTo &replyTo) {
-	const auto sender = [&] {
-		if (const auto from = to->displayFrom()) {
-			return not_null(from);
-		}
-		return to->author();
-	}();
 	if (const auto media = ((replyTo.todoItemId
 				|| !replyTo.pollOption.isEmpty())
 			&& to->computeUnavailableReason().isEmpty())
@@ -1174,6 +1298,7 @@ TextWithEntities Reply::ComposePreviewName(
 				tr::marked);
 		}
 	}
+	const auto sender = to->displayFrom();
 	const auto toPeer = to->history()->peer;
 	const auto displayAsExternal = (to->history() != history);
 	const auto groupNameAdded = displayAsExternal
@@ -1187,7 +1312,11 @@ TextWithEntities Reply::ComposePreviewName(
 	if (displayAsExternal && !groupNameAdded) {
 		nameFull.append(Reply::PeerEmoji(sender));
 	}
-	nameFull.append(shorten ? sender->shortName() : sender->name());
+	nameFull.append(!sender
+		? to->displayHiddenSenderInfo()->name
+		: shorten
+		? sender->shortName()
+		: sender->name());
 	if (groupNameAdded) {
 		nameFull.append(' ').append(Reply::PeerEmoji(toPeer));
 		nameFull.append(toPeer->name());
@@ -1208,6 +1337,7 @@ const TextWithEntities &Reply::ComposePreviewQuote(
 }
 
 void Reply::unloadPersistentAnimation() {
+	_name.unloadPersistentAnimation();
 	_text.unloadPersistentAnimation();
 }
 
