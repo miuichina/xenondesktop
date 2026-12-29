@@ -233,6 +233,15 @@ DocumentData *Document::readFromStreamHelper(
 		// size letter ('s' or 'm') is lost, it was not saved in legacy.
 		return nullptr;
 	}
+	// A lazily opened collection can contain an older copy of a document
+	// already refreshed by a message, the server list or another collection.
+	if (type == AnimatedDocument) {
+		const auto existing = session->data().document(id);
+		if (existing->isGifv() && existing->hasRemoteLocation()
+			&& !existing->fileReference().isEmpty()) {
+			return existing;
+		}
+	}
 	return session->data().document(
 		id,
 		access,

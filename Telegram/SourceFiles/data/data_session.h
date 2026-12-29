@@ -851,6 +851,9 @@ public:
 	void unregisterPhotoItem(
 		not_null<const PhotoData*> photo,
 		not_null<HistoryItem*> item);
+	[[nodiscard]] FullMsgId findGifSource(
+		not_null<const DocumentData*> document,
+		FullMsgId except = {}) const;
 	void registerDocumentItem(
 		not_null<const DocumentData*> document,
 		not_null<HistoryItem*> item);

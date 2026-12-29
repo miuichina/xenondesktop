@@ -371,7 +371,7 @@ void SendExistingMedia(
 		return;
 	}
 
-	const auto performRequest = [=](const auto &repeatRequest) -> void {
+	const auto performRequest = [=](const auto &repeatRequest, bool retriedGif) -> void {
 		auto &histories = history->owner().histories();
 		const auto session = &history->session();
 		const auto usedFileReference = media->fileReference();
@@ -397,11 +397,12 @@ void SendExistingMedia(
 				SuggestToMTP(action.options.suggest)
 			), [=](const MTPUpdates &result, const MTP::Response &response) {
 		}, [=](const MTP::Error &error, const MTP::Response &response) {
-			if (error.code() == 400
+			if (!retriedGif && error.code() == 400
 				&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
 				api->refreshFileReference(origin, [=](const auto &result) {
 					if (media->fileReference() != usedFileReference) {
-						repeatRequest(repeatRequest);
+						repeatRequest(repeatRequest,
+							std::holds_alternative<Data::FileOriginSavedGifs>(origin.data));
 					} else {
 						api->sendMessageFail(error, peer, randomId, newId);
 					}
@@ -411,7 +412,7 @@ void SendExistingMedia(
 			}
 		});
 	};
-	performRequest(performRequest);
+	performRequest(performRequest, false);
 
 	api->finishForwarding(action);
 }

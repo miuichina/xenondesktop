@@ -1026,6 +1026,13 @@ bool DownloadMtprotoTask::normalPartFailed(
 	}
 	if (error.code() == 400
 		&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
+		if (std::holds_alternative<Data::FileOriginSavedGifs>(_origin.data)) {
+			const auto i = _sentRequests.find(requestId);
+			if (i == end(_sentRequests) || i->second.retriedGif) {
+				return partFailed(error, requestId);
+			}
+			i->second.retriedGif = true;
+		}
 		api().refreshFileReference(
 			_origin,
 			this,

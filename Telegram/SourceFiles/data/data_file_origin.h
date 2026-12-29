@@ -68,8 +68,12 @@ struct FileOriginStickerSet {
 };
 
 struct FileOriginSavedGifs {
-	inline bool operator<(const FileOriginSavedGifs &) const {
-		return false;
+	// Zero requests the cloud list. Local GIFs need a document-specific
+	// fallback even when several downloads share that list request.
+	DocumentId documentId = 0;
+
+	inline bool operator<(const FileOriginSavedGifs &other) const {
+		return documentId < other.documentId;
 	}
 };
 

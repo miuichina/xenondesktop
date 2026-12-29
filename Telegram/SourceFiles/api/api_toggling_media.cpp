@@ -27,23 +27,23 @@ void ToggleExistingMedia(
 		DoneCallback &&done) {
 	const auto api = &document->session().api();
 
-	auto performRequest = [=](const auto &repeatRequest) -> void {
+	auto performRequest = [=](const auto &repeatRequest, bool retriedGif) -> void {
 		const auto usedFileReference = document->fileReference();
 		api->request(
 			toggleRequest()
 		).done(done).fail([=](const MTP::Error &error) {
-			if (error.code() == 400
+			if (!retriedGif && error.code() == 400
 				&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
 				auto refreshed = [=](const Data::UpdatedFileReferences &d) {
 					if (document->fileReference() != usedFileReference) {
-						repeatRequest(repeatRequest);
+						repeatRequest(repeatRequest, document->isGifv());
 					}
 				};
 				api->refreshFileReference(origin, std::move(refreshed));
 			}
 		}).send();
 	};
-	performRequest(performRequest);
+	performRequest(performRequest, false);
 }
 
 } // namespace
@@ -133,7 +133,7 @@ void ToggleSavedGif(
 	};
 	ToggleExistingMedia(
 		document,
-		std::move(origin),
+		document->stickerOrGifOrigin(),
 		[=, d = document] {
 			return MTPmessages_SaveGif(d->mtpInput(), MTP_bool(!saved));
 		},

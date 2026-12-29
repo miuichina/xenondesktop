@@ -189,6 +189,7 @@ private:
 		int requestedInSession = 0;
 		crl::time sent = 0;
 		bool floodDelayed = false;
+		bool retriedGif = false;
 
 		inline bool operator<(const RequestData &other) const {
 			return offset < other.offset;

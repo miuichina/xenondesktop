@@ -67,6 +67,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/welcome_messages.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_stickers_settings.h"
+#include "data/stickers/data_stickers.h"
+#include "data/data_document.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -140,6 +142,80 @@ constexpr auto kStatsSessionKillTimeout = 10 * crl::time(1000);
 using PhotoFileLocationId = Data::PhotoFileLocationId;
 using DocumentFileLocationId = Data::DocumentFileLocationId;
 using UpdatedFileReferences = Data::UpdatedFileReferences;
+
+void RefreshGifReference(
+		not_null<DocumentData*> gif,
+		Fn<void(const UpdatedFileReferences&)> done) {
+	const auto id = gif->id;
+	const auto api = &gif->session().api();
+	auto &stickers = gif->owner().stickers();
+	const auto saved = stickers.savedGifs().contains(gif);
+	const auto source = stickers.localGifSource(id);
+	const auto other = gif->owner().findGifSource(gif, source);
+	const auto original = gif->fileReference();
+	const auto accept = [=](const QByteArray &reference, FullMsgId from) {
+		if (gif->id != id || reference.isEmpty() || reference == original) {
+			return false;
+		}
+		gif->refreshFileReference(reference);
+		if (from) {
+			gif->owner().stickers().gifReferenceRefreshed(gif, from);
+		}
+		auto result = UpdatedFileReferences();
+		result.data.emplace(DocumentFileLocationId{ id }, reference);
+		done(result);
+		return true;
+	};
+
+	// A collection can outlive both its message and the server's saved list.
+	// Only a matching document can be used to retry an existing file location.
+	Fn<void()> next = [=] {
+		gif->owner().stickers().lookupGifHash(gif, [=](QByteArray hash) {
+			if (hash.isEmpty() || gif->id != id) {
+				done({});
+				return;
+			}
+			api->request(MTPmessages_GetDocumentByHash(
+				MTP_bytes(hash),
+				MTP_long(gif->size),
+				MTP_string(gif->mimeString())
+			)).done([=](const MTPDocument &result) {
+				if (result.type() == mtpc_document) {
+					const auto &data = result.c_document();
+					if (data.vid().v == id && accept(data.vfile_reference().v, {})) {
+						return;
+					}
+				}
+				done({});
+			}).fail([=] {
+				done({});
+			}).send();
+		});
+	};
+	const auto prepend = [&](Data::FileOrigin origin, FullMsgId from = {}) {
+		next = [=, fallback = std::move(next)] {
+			api->refreshFileReference(origin, [=](const UpdatedFileReferences &refs) {
+				const auto i = refs.data.find(DocumentFileLocationId{ id });
+				if (i == end(refs.data) || !accept(i->second, from)) {
+					fallback();
+				}
+			});
+		};
+	};
+	if (!saved) {
+		prepend(Data::FileOriginSavedGifs());
+	}
+	if (other) {
+		prepend(other, other);
+	}
+	if (source) {
+		prepend(source, source);
+	}
+	if (saved) {
+		prepend(Data::FileOriginSavedGifs());
+	}
+	next();
+}
 
 struct AccountForwardState {
 	~AccountForwardState();
@@ -3104,6 +3180,19 @@ void ApiWrap::refreshFileReference(
 		not_null<Storage::DownloadMtprotoTask*> task,
 		int requestId,
 		const QByteArray &current) {
+	// A preview or another part may already have renewed this GIF by
+	// the time Telegram reports the error for this request.
+	const auto gif = std::get_if<Data::FileOriginSavedGifs>(&origin.data);
+	if (gif && gif->documentId) {
+		const auto id = gif->documentId;
+		const auto latest = _session->data().document(id)->fileReference();
+		if (!latest.isEmpty() && latest != current) {
+			auto updates = UpdatedFileReferences();
+			updates.data.emplace(DocumentFileLocationId{ id }, latest);
+			task->refreshFileReferenceFrom(updates, requestId, current);
+			return;
+		}
+	}
 	return refreshFileReference(origin, crl::guard(task, [=](
 			const UpdatedFileReferences &data) {
 		task->refreshFileReferenceFrom(data, requestId, current);
@@ -3300,6 +3389,22 @@ void ApiWrap::refreshFileReference(
 				}); });
 		}
 	}, [&](Data::FileOriginSavedGifs data) {
+		if (const auto id = data.documentId) {
+			// Share a recovery attempt across the thumbnail, video and send
+			// requests for this GIF. The zero-id cloud request is shared by all.
+			auto &waiting = _fileReferenceHandlers[origin];
+			waiting.push_back(std::move(handler));
+			if (waiting.size() == 1) {
+				RefreshGifReference(_session->data().document(id), [=, this](
+						const UpdatedFileReferences &result) {
+					auto handlers = _fileReferenceHandlers.extract(origin);
+					for (auto &callback : handlers.mapped()) {
+						callback(result);
+					}
+				});
+			}
+			return;
+		}
 		request(
 			MTPmessages_GetSavedGifs(MTP_long(0)),
 			[=] { crl::on_main(_session, [=] { local().writeSavedGifs(); }); });

@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/compose/compose_show.h"
 #include "data/stickers/data_stickers_settings.h"
 #include "data/data_document.h"
+#include "data/data_document_media.h"
 #include "data/data_premium_limits.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -26,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_document.h"
 #include "core/version.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDataStream>
 #include <QtCore/QIODevice>
 #include "settings/sections/settings_premium.h"
@@ -55,6 +57,44 @@ constexpr auto kGifSourcesPref = std::string_view("gifSources");
 constexpr auto kDefaultGifCollectionPref = std::string_view("defaultGifCollection");
 
 using SetFlag = StickersSetFlag;
+
+[[nodiscard]] std::string GifHashKey(DocumentId id) {
+	return "gifSha256." + std::to_string(id);
+}
+
+[[nodiscard]] QByteArray ReadGifHash(not_null<DocumentData*> gif) {
+	const auto hash = gif->session().local().readPref<QByteArray>(
+		GifHashKey(gif->id), QByteArray());
+	return (hash.size() == 32) ? hash : QByteArray();
+}
+
+void ComputeGifHash(
+		not_null<DocumentData*> gif,
+		QByteArray bytes,
+		Fn<void(QByteArray)> done) {
+	// The API needs the original MP4, never an inline preview or a partial file.
+	if (bytes.isEmpty() || bytes.size() != gif->size || gif->forbidsFileSave()) {
+		if (done) {
+			done({});
+		}
+		return;
+	}
+	const auto guard = base::make_weak(&gif->session());
+	const auto id = gif->id;
+	crl::async([=, bytes = std::move(bytes)] {
+		const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+		crl::on_main(guard, [=] {
+			if (gif->id == id && !gif->forbidsFileSave()) {
+				gif->session().local().writePref<QByteArray>(GifHashKey(id), hash);
+				if (done) {
+					done(hash);
+				}
+			} else if (done) {
+				done({});
+			}
+		});
+	});
+}
 
 void WriteGifSources(
 		not_null<Main::Session*> session,
@@ -476,6 +516,7 @@ void Stickers::createGifCollection(QString name, not_null<DocumentData*> gif) {
 		.name = std::move(name),
 		.gifs = { gif },
 	});
+	prepareLocalGif(gif);
 	writeGifCollections();
 }
 
@@ -539,6 +580,7 @@ void Stickers::toggleGifCollectionItem(uint32 id, not_null<DocumentData*> gif) {
 	}
 	if (!std::erase(i->gifs, gif)) {
 		i->gifs.insert(begin(i->gifs), gif);
+		prepareLocalGif(gif);
 	}
 	writeGifCollections();
 }
@@ -604,7 +646,7 @@ void Stickers::readGifCollections() {
 	_lastGifCollectionId = lastId;
 }
 
-void Stickers::writeGifCollections() {
+void Stickers::writeGifCollections(bool notify) {
 	if (_gifCollections.empty()) {
 		session().local().clearPref(kGifCollectionsPref);
 	} else {
@@ -634,7 +676,9 @@ void Stickers::writeGifCollections() {
 			kGifCollectionsPref,
 			std::move(bytes));
 	}
-	_gifCollectionsChanged.fire({});
+	if (notify) {
+		_gifCollectionsChanged.fire({});
+	}
 }
 
 bool Stickers::keepLocalSavedGifs() const {
@@ -670,17 +714,7 @@ bool Stickers::saveGifLocally(
 		return false;
 	}
 	readLocalSavedGifs();
-	auto sourceChanged = false;
-	if (source.peer && IsServerMsgId(source.msg)) {
-		const auto i = _localGifSources.find(document->id);
-		if (i == end(_localGifSources) || i->second != source) {
-			_localGifSources[document->id] = source;
-			sourceChanged = true;
-		}
-	}
-	if (sourceChanged) {
-		WriteGifSources(&session(), _localGifSources);
-	}
+	const auto sourceChanged = rememberGifSource(document->id, source);
 	if (!keepLocalSavedGifs()) {
 		return false;
 	}
@@ -694,6 +728,11 @@ bool Stickers::saveGifLocally(
 	}
 	if (index != 0 || sourceChanged) {
 		writeLocalSavedGifs();
+	}
+	if (!source) {
+		prepareLocalGif(document);
+	} else if (const auto media = document->activeMediaView()) {
+		rememberGifBytes(document, media->bytes());
 	}
 	if (index != 0) {
 		notifySavedGifsUpdated();
@@ -720,10 +759,129 @@ bool Stickers::removeSavedGif(not_null<DocumentData*> document) {
 FullMsgId Stickers::localGifSource(DocumentId id) {
 	readLocalSavedGifs();
 	const auto i = _localGifSources.find(id);
-	return (i == end(_localGifSources)
-		|| ranges::contains(_savedGifs, id, &DocumentData::id))
-		? FullMsgId()
-		: i->second;
+	return (i == end(_localGifSources)) ? FullMsgId() : i->second;
+}
+
+bool Stickers::rememberGifSource(DocumentId id, FullMsgId source) {
+	if (!source.peer || !IsServerMsgId(source.msg) || localGifSource(id) == source) {
+		return false;
+	}
+	_localGifSources[id] = source;
+	WriteGifSources(&session(), _localGifSources);
+	return true;
+}
+
+void Stickers::prepareLocalGif(not_null<DocumentData*> gif) {
+	if (gif->forbidsFileSave() || !gif->hasRemoteLocation()) {
+		return;
+	}
+	if (!localGifSource(gif->id)) {
+		rememberGifSource(gif->id, owner().findGifSource(gif));
+	}
+	if (!ReadGifHash(gif).isEmpty()) {
+		return;
+	}
+	const auto media = gif->createMediaView();
+	if (const auto bytes = media->bytes(); !bytes.isEmpty()) {
+		ComputeGifHash(gif, bytes, nullptr);
+	} else if (gif->saveToCache()) {
+		// Search results may only have a video thumbnail and no source message.
+		media->automaticLoad(gif->stickerOrGifOrigin(), nullptr);
+	}
+}
+
+void Stickers::rememberGifBytes(
+		not_null<DocumentData*> gif,
+		const QByteArray &bytes) {
+	if (bytes.isEmpty() || gif->forbidsFileSave()
+		|| (!_localSavedGifs.contains(gif)
+			&& !ranges::any_of(_gifCollections, [&](const GifCollection &list) {
+				return ranges::contains(list.gifs, gif);
+			}))
+		|| !ReadGifHash(gif).isEmpty()) {
+		return;
+	}
+	ComputeGifHash(gif, bytes, nullptr);
+}
+
+void Stickers::lookupGifHash(
+		not_null<DocumentData*> gif,
+		Fn<void(QByteArray)> done) {
+	if (gif->forbidsFileSave()) {
+		done({});
+		return;
+	} else if (const auto hash = ReadGifHash(gif); !hash.isEmpty()) {
+		done(hash);
+		return;
+	}
+	const auto media = gif->activeMediaView();
+	if (media && !media->bytes().isEmpty()) {
+		ComputeGifHash(gif, media->bytes(), std::move(done));
+		return;
+	}
+	// Upgrade older collections that only saved the serialized document.
+	const auto guard = base::make_weak(&session());
+	owner().cache().get(gif->cacheKey(), [=](QByteArray &&bytes) {
+		crl::on_main(guard, [=, bytes = std::move(bytes)] {
+			ComputeGifHash(gif, bytes, done);
+		});
+	});
+}
+
+void Stickers::gifReferenceRefreshed(
+		not_null<DocumentData*> gif,
+		FullMsgId source) {
+	if (gif->forbidsFileSave()) {
+		return;
+	}
+	if (source) {
+		rememberGifSource(gif->id, source);
+	}
+	if ((_localSavedGifs.empty() && _gifCollections.empty())
+		|| !_refreshedGifs.emplace(gif->id).second || _refreshedGifs.size() > 1) {
+		return;
+	}
+	// A single saved-list response refreshes many GIFs. Write each local
+	// list once, after the new messages have registered their media.
+	crl::on_main(&session(), [this] {
+		const auto refreshed = base::take(_refreshedGifs);
+		const auto changed = [&](not_null<DocumentData*> gif) {
+			return refreshed.contains(gif->id);
+		};
+		const auto local = ranges::any_of(_localSavedGifs, changed);
+		const auto collections = ranges::any_of(_gifCollections, [&](const GifCollection &list) {
+			return ranges::any_of(list.gifs, changed);
+		});
+		if (local || collections) {
+			readLocalSavedGifs();
+			auto added = false;
+			const auto remember = [&](not_null<DocumentData*> gif) {
+				if (changed(gif) && !_localGifSources.contains(gif->id)) {
+					if (const auto id = owner().findGifSource(gif)) {
+						_localGifSources.emplace(gif->id, id);
+						added = true;
+					}
+				}
+			};
+			for (const auto gif : _localSavedGifs) {
+				remember(gif);
+			}
+			for (const auto &list : _gifCollections) {
+				for (const auto gif : list.gifs) {
+					remember(gif);
+				}
+			}
+			if (added) {
+				WriteGifSources(&session(), _localGifSources);
+			}
+		}
+		if (local) {
+			writeLocalSavedGifs();
+		}
+		if (collections) {
+			writeGifCollections(false);
+		}
+	});
 }
 
 void Stickers::readLocalSavedGifs() {

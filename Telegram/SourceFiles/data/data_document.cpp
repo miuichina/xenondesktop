@@ -1070,6 +1070,9 @@ void DocumentData::finishLoad() {
 	}
 	setLocation(Core::FileLocation(_loader->fileName()));
 	setGoodThumbnailDataReady();
+	if (isGifv()) {
+		owner().stickers().rememberGifBytes(this, _loader->bytes());
+	}
 	if (const auto media = activeMediaView()) {
 		media->setBytes(_loader->bytes());
 		media->checkStickerLarge(_loader.get());
@@ -1657,10 +1660,7 @@ Data::FileOrigin DocumentData::stickerOrGifOrigin() const {
 	if (sticker()) {
 		return stickerSetOrigin();
 	} else if (isGifv()) {
-		if (const auto source = owner().stickers().localGifSource(id)) {
-			return Data::FileOrigin(source);
-		}
-		return Data::FileOriginSavedGifs();
+		return Data::FileOriginSavedGifs{ id };
 	}
 	return {};
 }
@@ -1837,9 +1837,19 @@ QByteArray DocumentData::fileReference() const {
 }
 
 void DocumentData::refreshFileReference(const QByteArray &value) {
+	const auto freshGif = isGifv() && !value.isEmpty() && value != _fileReference;
 	_fileReference = value;
 	_thumbnail.location.refreshFileReference(value);
 	_videoThumbnail.location.refreshFileReference(value);
+	if (freshGif) {
+		_thumbnail.flags &= ~Data::CloudFile::Flag::Failed;
+		_videoThumbnail.flags &= ~Data::CloudFile::Flag::Failed;
+		if (status == FileDownloadFailed) {
+			status = FileReady;
+			resetCancelled();
+		}
+		owner().stickers().gifReferenceRefreshed(this);
+	}
 }
 
 QString DocumentData::filename() const {
@@ -2034,7 +2044,12 @@ void DocumentData::setRemoteLocation(
 		int32 dc,
 		uint64 access,
 		const QByteArray &fileReference) {
-	_fileReference = fileReference;
+	if (isGifv() && !_fileReference.isEmpty() && !fileReference.isEmpty()) {
+		// A fresh copy found in a chat also repairs previously failed previews.
+		refreshFileReference(fileReference);
+	} else {
+		_fileReference = fileReference;
+	}
 	if (_dc != dc || _access != access) {
 		_dc = dc;
 		_access = access;

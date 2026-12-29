@@ -231,6 +231,9 @@ public:
 		FullMsgId source = {});
 	[[nodiscard]] bool removeSavedGif(not_null<DocumentData*> document);
 	[[nodiscard]] FullMsgId localGifSource(DocumentId id);
+	void rememberGifBytes(not_null<DocumentData*> gif, const QByteArray &bytes);
+	void lookupGifHash(not_null<DocumentData*> gif, Fn<void(QByteArray)> done);
+	void gifReferenceRefreshed(not_null<DocumentData*> gif, FullMsgId source = {});
 
 	[[nodiscard]] const std::vector<GifCollection> &gifCollections();
 	[[nodiscard]] const GifCollection *gifCollection(uint32 id);
@@ -346,11 +349,13 @@ private:
 		const MTPDmessages_featuredStickers &data,
 		StickersType type);
 
+	void prepareLocalGif(not_null<DocumentData*> gif);
+	bool rememberGifSource(DocumentId id, FullMsgId source);
 	void readLocalSavedGifs();
 	void writeLocalSavedGifs();
 	void mergeLocalSavedGifs();
 	void readGifCollections();
-	void writeGifCollections();
+	void writeGifCollections(bool notify = true);
 
 	const not_null<Session*> _owner;
 	rpl::event_stream<StickersType> _updated;
@@ -388,6 +393,7 @@ private:
 	rpl::event_stream<> _gifCollectionsChanged;
 	uint32 _lastGifCollectionId = 0;
 	bool _gifCollectionsLoaded = false;
+	base::flat_set<DocumentId> _refreshedGifs;
 
 };
 

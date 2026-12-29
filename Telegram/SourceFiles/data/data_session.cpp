@@ -5338,6 +5338,22 @@ void Session::unregisterPhotoItem(
 	}
 }
 
+FullMsgId Session::findGifSource(
+		not_null<const DocumentData*> document,
+		FullMsgId except) const {
+	const auto i = _documentItems.find(document);
+	if (i != end(_documentItems)) {
+		for (const auto &item : i->second) {
+			if (item->isRegular() && IsServerMsgId(item->id)
+				&& item->fullId() != except && !item->forbidsForward()
+				&& item->media() && item->media()->document() == document) {
+				return item->fullId();
+			}
+		}
+	}
+	return {};
+}
+
 void Session::registerDocumentItem(
 		not_null<const DocumentData*> document,
 		not_null<HistoryItem*> item) {

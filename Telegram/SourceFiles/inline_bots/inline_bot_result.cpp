@@ -346,7 +346,7 @@ bool Result::onChoose(Layout::ItemBase *layout) {
 					_document->cancel();
 				} else {
 					DocumentSaveClickHandler::Save(
-						Data::FileOriginSavedGifs(),
+						_document->stickerOrGifOrigin(),
 						_document);
 				}
 			}

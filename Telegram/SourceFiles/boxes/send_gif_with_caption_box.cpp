@@ -201,9 +201,10 @@ struct State final {
 	const auto container = box->verticalLayout();
 	const auto state = container->lifetime().make_state<State>();
 	state->mediaView = document->createMediaView();
-	state->mediaView->automaticLoad(Data::FileOriginSavedGifs(), nullptr);
-	state->mediaView->thumbnailWanted(Data::FileOriginSavedGifs());
-	state->mediaView->videoThumbnailWanted(Data::FileOriginSavedGifs());
+	const auto origin = document->stickerOrGifOrigin();
+	state->mediaView->automaticLoad(origin, nullptr);
+	state->mediaView->thumbnailWanted(origin);
+	state->mediaView->videoThumbnailWanted(origin);
 
 	const auto heightFor = [=](QSize dimensions) {
 		// An empty size makes QSize::scaled return the unbounded box itself.
