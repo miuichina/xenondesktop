@@ -93,6 +93,56 @@ namespace {
 
 constexpr auto kEmojiInteractionSeenDuration = 3 * crl::time(1000);
 
+// Split at the actual spaces of the rendered line. This preserves shaping
+// and lets a translated label follow a changing count in either direction.
+void SplitStatus(
+		ChatPanel &panel,
+		QImage image,
+		const Ui::Text::String &status,
+		int left,
+		int availableWidth) {
+	const auto text = status.toString();
+	const auto origin = panel.statusRect.topLeft();
+	if (status.maxWidth() > availableWidth || text.isEmpty()) {
+		panel.status.push_back({ std::move(image), origin });
+		return;
+	}
+	const auto ratio = style::DevicePixelRatio();
+	auto letters = status.countLetterRects(AllTextSelection, {
+		.position = { left, 0 },
+		.geometry = Ui::Text::SimpleGeometry(availableWidth, 1, 0, false),
+		.ratio = float64(ratio),
+	});
+	ranges::sort(letters, ranges::less(), [](const auto &letter) {
+		return letter.rect.x();
+	});
+	auto start = 0;
+	auto word = QString();
+	const auto flush = [&](int end) {
+		if (end > start && end <= panel.statusRect.width()) {
+			panel.status.push_back({
+				.image = image.copy(
+					start * ratio, 0, (end - start) * ratio, image.height()),
+				.position = origin + QPoint(start, 0),
+				.content = word,
+			});
+			start = end;
+			word.clear();
+		}
+	};
+	for (const auto &letter : letters) {
+		const auto range = letter.range;
+		if (range.from >= text.size()) {
+			continue;
+		} else if (text.at(range.from).isSpace()) {
+			flush(letter.rect.center().x());
+		} else {
+			word += text.mid(range.from, range.to - range.from);
+		}
+	}
+	flush(panel.statusRect.width());
+}
+
 base::options::toggle OptionBlurEffects({
 	.id = kOptionBlurEffects,
 	.name = "Blur effects",
@@ -634,11 +684,12 @@ ChatPanel TopBarWidget::grabPanel(not_null<QWidget*> section, QRect area) {
 		auto image = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
 		image.setDevicePixelRatio(ratio);
 		image.fill(Qt::transparent);
+		result.text.position = mapTo(section, QPoint());
 		{
 			auto p = Painter(&image);
-			paintBarContent(p);
+			paintBarContent(p, &result);
 		}
-		result.text = { std::move(image), mapTo(section, QPoint()) };
+		result.text.image = std::move(image);
 		result.lineHeight = st::msgNameStyle.font->height;
 	}
 	return result;
@@ -717,7 +768,7 @@ void TopBarWidget::createBlurSurface() {
 	}
 }
 
-void TopBarWidget::paintBarContent(Painter &p) {
+void TopBarWidget::paintBarContent(Painter &p, ChatPanel *panel) {
 
 	const auto selectedButtonsTop = countSelectedButtonsTop(
 		_selectedShown.value(showSelectedActions() ? 1. : 0.));
@@ -728,11 +779,11 @@ void TopBarWidget::paintBarContent(Painter &p) {
 
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
-		paintTopBar(p);
+		paintTopBar(p, panel);
 	}
 }
 
-void TopBarWidget::paintTopBar(QPainter &p) {
+void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 	if (!_activeChat.key || _narrowRatio == 1.) {
 		return;
 	}
@@ -746,24 +797,74 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 		- st::topBarNameRightPadding;
 	auto statuswidth = namewidth;
 
+	const auto now = crl::now();
+	const auto drawStatus = [&](const QString *custom = nullptr) {
+		const auto paint = [&](QPainter &q) {
+			q.setFont(st::dialogsTextFont);
+			if (!_chooseForReportReason
+				&& (paintConnectingState(q, statusleft, statustop, width())
+					|| paintSendAction(
+						q,
+						statusleft,
+						statustop,
+						statuswidth,
+						width(),
+						st::historyStatusFgTyping,
+						now))) {
+				return false;
+			}
+			if (custom) {
+				q.setPen(st::historyStatusFg);
+				Ui::DrawTextLeft(q, statusleft, statustop, width(), *custom);
+				return false;
+			}
+			paintStatus(q, statusleft, statustop, statuswidth, width());
+			return _activeChat.section != Section::Replies
+				&& _activeChat.section != Section::SavedSublist;
+		};
+		if (!panel) {
+			paint(p);
+			return;
+		}
+		const auto height = st::dialogsTextFont->height;
+		const auto offset = p.worldTransform().map(QPoint(0, statustop));
+		panel->statusRect = QRect(
+			panel->text.position + offset,
+			QSize(width(), height));
+		const auto ratio = style::DevicePixelRatio();
+		auto image = QImage(
+			panel->statusRect.size() * ratio,
+			QImage::Format_ARGB32_Premultiplied);
+		image.setDevicePixelRatio(ratio);
+		image.fill(Qt::transparent);
+		auto q = QPainter(&image);
+		q.translate(0, -statustop);
+		const auto plain = paint(q);
+		q.end();
+		if (plain && statuswidth > 0) {
+			const auto x = style::RightToLeft()
+				? width() - statusleft - statuswidth
+				: statusleft;
+			SplitStatus(*panel, std::move(image), _titlePeerText, x, statuswidth);
+		} else {
+			panel->status.push_back({
+				std::move(image),
+				panel->statusRect.topLeft(),
+			});
+		}
+	};
+
 	if (_chooseForReportReason) {
 		const auto text = _chooseForReportReason->optionText;
 		p.setPen(st::dialogsNameFg);
 		p.setFont(st::semiboldFont);
 		Ui::DrawTextLeft(p, nameleft, nametop, width(), text);
 
-		p.setFont(st::dialogsTextFont);
-		p.setPen(st::historyStatusFg);
-		Ui::DrawTextLeft(
-			p,
-			nameleft,
-			statustop,
-			width(),
-			tr::lng_report_select_messages(tr::now));
+		const auto status = tr::lng_report_select_messages(tr::now);
+		drawStatus(&status);
 		return;
 	}
 
-	const auto now = crl::now();
 	const auto peer = _activeChat.key.owningHistory()
 		? _activeChat.key.owningHistory()->peer.get()
 		: nullptr;
@@ -778,24 +879,7 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 			nametop,
 			namewidth);
 
-		p.setFont(st::dialogsTextFont);
-		if (!paintConnectingState(p, nameleft, statustop, width())
-			&& !paintSendAction(
-				p,
-				nameleft,
-				statustop,
-				namewidth,
-				width(),
-				st::historyStatusFgTyping,
-				now)) {
-			p.setPen(st::historyStatusFg);
-			Ui::DrawTextLeft(
-				p,
-				nameleft,
-				statustop,
-				width(),
-				_customTitleText);
-		}
+		drawStatus(&_customTitleText);
 	} else if (folder
 		|| (peer
 			&& (peer->sharedMediaInfo() || peer->isVerifyCodes())
@@ -865,18 +949,7 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 			width(),
 			tr::lng_manage_discussion_group(tr::now));
 
-		p.setFont(st::dialogsTextFont);
-		if (!paintConnectingState(p, statusleft, statustop, width())
-			&& !paintSendAction(
-				p,
-				statusleft,
-				statustop,
-				statuswidth,
-				width(),
-				st::historyStatusFgTyping,
-				now)) {
-			paintStatus(p, statusleft, statustop, statuswidth, width());
-		}
+		drawStatus();
 	} else if (namePeer) {
 		if (_titleNameVersion < namePeer->nameVersion()) {
 			_titleNameVersion = namePeer->nameVersion();
@@ -924,6 +997,9 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 		});
 		namewidth -= badgeWidth;
 
+		if (panel) {
+			panel->text.content = _title.toString();
+		}
 		p.setPen(st::dialogsNameFg);
 		_title.draw(p, {
 			.position = { nameleft, nametop },
@@ -931,18 +1007,7 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 			.elisionLines = 1,
 		});
 
-		p.setFont(st::dialogsTextFont);
-		if (!paintConnectingState(p, statusleft, statustop, width())
-			&& !paintSendAction(
-				p,
-				statusleft,
-				statustop,
-				statuswidth,
-				width(),
-				st::historyStatusFgTyping,
-				now)) {
-			paintStatus(p, statusleft, statustop, statuswidth, width());
-		}
+		drawStatus();
 	}
 }
 

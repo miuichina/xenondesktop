@@ -23,11 +23,39 @@ namespace HistoryView {
 namespace {
 
 constexpr auto kSwitchDuration = crl::time(300);
+constexpr auto kStatusDelay = crl::time(50);
 constexpr auto kDisappearDuration = crl::time(150);
 constexpr auto kMessageDuration = crl::time(200);
 constexpr auto kMessageDelay = crl::time(35);
 
-void MatchButtons(const ChatPanel &from, ChatPanel &to) {
+[[nodiscard]] bool SameText(const ChatPanel::Part &a, const ChatPanel::Part &b) {
+	return !a.image.isNull() && !b.image.isNull()
+		&& ((!a.content.isEmpty() && a.content == b.content)
+			|| a.image == b.image);
+}
+
+void MatchPanel(ChatPanel &from, ChatPanel &to) {
+	to.text.unchanged = SameText(from.text, to.text);
+	// A count or an online status can change how many words the line has.
+	// Pair repeated labels once, leaving the other pieces free to fade.
+	auto paired = std::vector<ChatPanel::Part>(to.status.size());
+	for (auto i = 0; i != to.status.size(); ++i) {
+		auto &word = to.status[i];
+		const auto was = ranges::find_if(from.status, [&](const auto &part) {
+			return SameText(part, word);
+		});
+		if (was != end(from.status)) {
+			paired[i] = base::take(*was);
+			word.unchanged = true;
+		}
+	}
+	for (auto &part : from.status) {
+		if (!part.image.isNull()) {
+			paired.push_back(std::move(part));
+		}
+	}
+	from.status = std::move(paired);
+
 	const auto count = std::min(from.buttons.size(), to.buttons.size());
 	for (auto i = 0; i != count; ++i) {
 		auto &button = to.buttons[i];
@@ -42,7 +70,8 @@ void PaintPanel(
 		bool bottom,
 		const ChatPanel &from,
 		const ChatPanel &to,
-		float64 progress) {
+		float64 progress,
+		float64 statusProgress) {
 	if (area.isEmpty()) {
 		return;
 	}
@@ -71,11 +100,49 @@ void PaintPanel(
 			p.drawImage(position, part.image);
 		}
 	};
-	const auto shift = [](const ChatPanel &panel, float64 ratio) {
-		return QPoint(0, anim::interpolate(0, panel.lineHeight, ratio));
+	const auto move = [](QPoint a, QPoint b, float64 ratio) {
+		return QPoint(
+			anim::interpolate(a.x(), b.x(), ratio),
+			anim::interpolate(a.y(), b.y(), ratio));
 	};
-	draw(from.text, from.text.position - shift(from, progress), 1. - progress);
-	draw(to.text, to.text.position + shift(to, 1. - progress), progress);
+	const auto drawText = [&](const ChatPanel &panel, float64 shift, float64 alpha) {
+		p.save();
+		if (!panel.statusRect.isEmpty()) {
+			auto clip = area;
+			clip.setBottom(panel.statusRect.top() - 1);
+			p.setClipRect(clip, Qt::IntersectClip);
+		}
+		const auto dy = anim::interpolate(0, panel.lineHeight, shift);
+		draw(panel.text, panel.text.position + QPoint(0, dy), alpha);
+		p.restore();
+	};
+	if (to.text.unchanged) {
+		draw(to.text, move(from.text.position, to.text.position, progress), 1.);
+	} else {
+		drawText(from, -progress, 1. - progress);
+		drawText(to, 1. - progress, progress);
+	}
+	const auto status = from.statusRect.united(to.statusRect);
+	if (!status.isEmpty()) {
+		p.save();
+		p.setClipRect(status, Qt::IntersectClip);
+		const auto dy = anim::interpolate(0, status.height(), statusProgress);
+		for (auto i = 0; i != from.status.size(); ++i) {
+			const auto &a = from.status[i];
+			if (i < to.status.size()) {
+				const auto &b = to.status[i];
+				if (b.unchanged) {
+					draw(b, move(a.position, b.position, statusProgress), 1.);
+				} else {
+					draw(b, b.position + QPoint(0, status.height() - dy), statusProgress);
+				}
+			}
+			if (i >= to.status.size()) {
+				draw(a, a.position - QPoint(0, dy), 1. - statusProgress);
+			}
+		}
+		p.restore();
+	}
 	const auto count = std::max(from.buttons.size(), to.buttons.size());
 	const auto empty = ChatPanel::Part();
 	for (auto i = 0; i != count; ++i) {
@@ -83,9 +150,7 @@ void PaintPanel(
 		const auto &b = (i < to.buttons.size()) ? to.buttons[i] : empty;
 		const auto position = a.image.isNull() ? b.position
 			: b.image.isNull() ? a.position
-			: QPoint(
-				anim::interpolate(a.position.x(), b.position.x(), progress),
-				anim::interpolate(a.position.y(), b.position.y(), progress));
+			: move(a.position, b.position, progress);
 		if (b.unchanged) {
 			draw(b, position, 1.);
 		} else {
@@ -167,6 +232,8 @@ ChatPanel ChatPanel::Grab(
 	};
 	if (field) {
 		result.text = grab(field);
+		const auto &draft = field->getTextWithTags().text;
+		result.text.content = draft.isEmpty() ? field->accessibilityName() : draft;
 		result.lineHeight = field->st().style.font->height;
 	}
 	result.buttons.reserve(buttons.size());
@@ -254,21 +321,29 @@ void ChatTransition::replace(
 		Ui::InputField *field) {
 	stop();
 	_started = crl::now();
-	MatchButtons(previous.header, current.header);
-	MatchButtons(previous.footer, current.footer);
+	MatchPanel(previous.header, current.header);
+	MatchPanel(previous.footer, current.footer);
+	const auto duration = previous.header.status.empty()
+		? kSwitchDuration
+		: kSwitchDuration + kStatusDelay;
 	const auto size = section->size();
 	// Cover the final controls where the new panel is still growing.
 	const auto above = WallpaperStrip(theme, size, previous.top, current.top);
 	const auto below = WallpaperStrip(theme, size, current.bottom, previous.bottom);
-	showOverlay(section, section->rect(), kSwitchDuration, [
+	showOverlay(section, section->rect(), duration, [
+		duration,
 		size,
 		above,
 		below,
 		from = std::move(previous),
 		to = std::move(current)
 	](QPainter &p, float64 time) {
-		const auto progress = anim::easeOutQuint(1., time);
-		const auto fade = std::min(1., time * kSwitchDuration / kDisappearDuration);
+		const auto elapsed = time * duration;
+		const auto progress = anim::easeOutQuint(1.,
+			std::min(1., elapsed / kSwitchDuration));
+		const auto status = anim::easeOutQuint(1.,
+			std::clamp((elapsed - kStatusDelay) / kSwitchDuration, 0., 1.));
+		const auto fade = std::min(1., elapsed / kDisappearDuration);
 		const auto top = anim::interpolate(from.top, to.top, progress);
 		const auto bottom = anim::interpolate(from.bottom, to.bottom, progress);
 		p.drawPixmap(0, from.top, above);
@@ -279,9 +354,9 @@ void ChatTransition::replace(
 			p.setOpacity(1.);
 		}
 		PaintPanel(p, { 0, 0, size.width(), top },
-			false, from.header, to.header, progress);
+			false, from.header, to.header, progress, status);
 		PaintPanel(p, { 0, bottom, size.width(), size.height() - bottom },
-			true, from.footer, to.footer, progress);
+			true, from.footer, to.footer, progress, status);
 	});
 	if (field) {
 		// Show live input immediately when typing or restoring a newer draft.

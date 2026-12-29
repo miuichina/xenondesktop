@@ -203,8 +203,8 @@ private:
 	int countSelectedButtonsTop(float64 selectedShown);
 	void connectingAnimationCallback();
 
-	void paintTopBar(QPainter &p);
-	void paintBarContent(Painter &p);
+	void paintTopBar(QPainter &p, ChatPanel *panel);
+	void paintBarContent(Painter &p, ChatPanel *panel = nullptr);
 	void updateBlurSurface();
 	[[nodiscard]] TopBarBlurFrame makeBlurFrame();
 	void createBlurSurface();
