@@ -43,6 +43,17 @@ struct ChatPanel {
 		crl::time delay = 0;
 	};
 
+	struct Status {
+		[[nodiscard]] crl::time prepareTransition(Status &from);
+		void paintTransition(
+			QPainter &p,
+			const Status &from,
+			float64 elapsed) const;
+
+		QRect rect;
+		std::vector<Part> words;
+	};
+
 	[[nodiscard]] static ChatPanel Grab(
 		not_null<QWidget*> section,
 		QRect area,
@@ -55,8 +66,7 @@ struct ChatPanel {
 	Part text;
 	std::vector<Part> title;
 	int lineHeight = 0;
-	QRect statusRect;
-	std::vector<Part> status;
+	Status status;
 	std::vector<Part> buttons;
 };
 

@@ -128,6 +128,52 @@ void MatchPanel(ChatPanel &from, ChatPanel &to) {
 	}
 }
 
+void DrawPart(
+		QPainter &p,
+		const ChatPanel::Part &part,
+		QPoint position,
+		float64 alpha) {
+	if (!part.image.isNull() && alpha > 0.) {
+		p.setOpacity(alpha);
+		p.drawImage(position, part.image);
+	}
+}
+
+[[nodiscard]] QPoint MovePart(QPoint a, QPoint b, float64 ratio) {
+	return QPoint(
+		anim::interpolate(a.x(), b.x(), ratio),
+		anim::interpolate(a.y(), b.y(), ratio));
+}
+
+void PaintWords(
+		QPainter &p,
+		const std::vector<ChatPanel::Part> &before,
+		const std::vector<ChatPanel::Part> &after,
+		int height,
+		crl::time start,
+		float64 elapsed) {
+	const auto ratio = [&](const ChatPanel::Part &part) {
+		const auto t = (elapsed - start - part.delay) / kSwitchDuration;
+		return anim::easeOutQuint(1., std::clamp(t, 0., 1.));
+	};
+	for (auto i = 0; i != after.size(); ++i) {
+		const auto &word = after[i];
+		const auto t = ratio(word);
+		if (word.unchanged) {
+			DrawPart(p, word, MovePart(before[i].position, word.position, t), 1.);
+		} else {
+			const auto dy = anim::interpolate(height, 0, t);
+			DrawPart(p, word, word.position + QPoint(0, dy), t);
+		}
+	}
+	for (auto i = after.size(); i < before.size(); ++i) {
+		const auto &word = before[i];
+		const auto t = ratio(word);
+		const auto dy = anim::interpolate(0, height, t);
+		DrawPart(p, word, word.position - QPoint(0, dy), 1. - t);
+	}
+}
+
 void PaintPanel(
 		QPainter &p,
 		QRect area,
@@ -181,64 +227,28 @@ void PaintPanel(
 		drawBase(from.background, 1. - progress);
 	}
 	p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-	const auto draw = [&](
-			const ChatPanel::Part &part,
-			QPoint position,
-			float64 alpha) {
-		if (!part.image.isNull() && alpha > 0.) {
-			p.setOpacity(alpha);
-			p.drawImage(position, part.image);
-		}
-	};
-	const auto move = [](QPoint a, QPoint b, float64 ratio) {
-		return QPoint(
-			anim::interpolate(a.x(), b.x(), ratio),
-			anim::interpolate(a.y(), b.y(), ratio));
-	};
 	const auto drawText = [&](const ChatPanel &panel, float64 shift, float64 alpha) {
 		p.save();
-		if (!panel.statusRect.isEmpty()) {
+		if (!panel.status.rect.isEmpty()) {
 			auto clip = area;
-			clip.setBottom(panel.statusRect.top() - 1);
+			clip.setBottom(panel.status.rect.top() - 1);
 			p.setClipRect(clip, Qt::IntersectClip);
 		}
 		const auto dy = anim::interpolate(0, panel.lineHeight, shift);
-		draw(panel.text, panel.text.position + QPoint(0, dy), alpha);
+		DrawPart(p, panel.text, panel.text.position + QPoint(0, dy), alpha);
 		p.restore();
 	};
 	if (to.text.unchanged) {
-		draw(to.text, move(from.text.position, to.text.position, progress), 1.);
+		DrawPart(
+			p,
+			to.text,
+			MovePart(from.text.position, to.text.position, progress),
+			1.);
 	} else {
 		drawText(from, -progress, 1. - progress);
 		drawText(to, 1. - progress, progress);
 	}
-	const auto drawWords = [&](
-			const std::vector<ChatPanel::Part> &before,
-			const std::vector<ChatPanel::Part> &after,
-			int height,
-			crl::time start) {
-		const auto ratio = [&](const ChatPanel::Part &part) {
-			const auto t = (elapsed - start - part.delay) / kSwitchDuration;
-			return anim::easeOutQuint(1., std::clamp(t, 0., 1.));
-		};
-		for (auto i = 0; i != after.size(); ++i) {
-			const auto &word = after[i];
-			const auto t = ratio(word);
-			if (word.unchanged) {
-				draw(word, move(before[i].position, word.position, t), 1.);
-			} else {
-				const auto dy = anim::interpolate(height, 0, t);
-				draw(word, word.position + QPoint(0, dy), t);
-			}
-		}
-		for (auto i = after.size(); i < before.size(); ++i) {
-			const auto &word = before[i];
-			const auto t = ratio(word);
-			const auto dy = anim::interpolate(0, height, t);
-			draw(word, word.position - QPoint(0, dy), 1. - t);
-		}
-	};
-	const auto status = from.statusRect.united(to.statusRect);
+	const auto status = from.status.rect.united(to.status.rect);
 	if (!from.title.empty()) {
 		p.save();
 		if (!status.isEmpty()) {
@@ -246,19 +256,16 @@ void PaintPanel(
 			clip.setBottom(status.top() - 1);
 			p.setClipRect(clip, Qt::IntersectClip);
 		}
-		drawWords(
+		PaintWords(
+			p,
 			from.title,
 			to.title,
 			std::max(from.lineHeight, to.lineHeight),
-			0);
+			0,
+			elapsed);
 		p.restore();
 	}
-	if (!status.isEmpty()) {
-		p.save();
-		p.setClipRect(status, Qt::IntersectClip);
-		drawWords(from.status, to.status, status.height(), kStatusDelay);
-		p.restore();
-	}
+	to.status.paintTransition(p, from.status, elapsed);
 	const auto count = std::max(from.buttons.size(), to.buttons.size());
 	const auto empty = ChatPanel::Part();
 	for (auto i = 0; i != count; ++i) {
@@ -266,12 +273,12 @@ void PaintPanel(
 		const auto &b = (i < to.buttons.size()) ? to.buttons[i] : empty;
 		const auto position = a.image.isNull() ? b.position
 			: b.image.isNull() ? a.position
-			: move(a.position, b.position, progress);
+			: MovePart(a.position, b.position, progress);
 		if (b.unchanged) {
-			draw(b, position, 1.);
+			DrawPart(p, b, position, 1.);
 		} else {
-			draw(a, position, 1. - progress);
-			draw(b, position, progress);
+			DrawPart(p, a, position, 1. - progress);
+			DrawPart(p, b, position, progress);
 		}
 	}
 	p.restore();
@@ -297,6 +304,27 @@ void PaintPanel(
 }
 
 } // namespace
+
+crl::time ChatPanel::Status::prepareTransition(Status &from) {
+	if (from.words.empty() && words.empty()) {
+		return 0;
+	}
+	return kSwitchDuration + kStatusDelay
+		+ MatchWords(from.words, words, from.rect.united(rect).height());
+}
+
+void ChatPanel::Status::paintTransition(
+		QPainter &p,
+		const Status &from,
+		float64 elapsed) const {
+	const auto area = from.rect.united(rect);
+	if (!area.isEmpty()) {
+		p.save();
+		p.setClipRect(area, Qt::IntersectClip);
+		PaintWords(p, from.words, words, area.height(), kStatusDelay, elapsed);
+		p.restore();
+	}
+}
 
 ChatPanel ChatPanel::Grab(
 		not_null<QWidget*> section,
@@ -455,13 +483,9 @@ void ChatTransition::replace(
 		oldHeader.title,
 		newHeader.title,
 		std::max(oldHeader.lineHeight, newHeader.lineHeight));
-	const auto statusDelay = (oldHeader.status.empty() && newHeader.status.empty())
-		? crl::time(0)
-		: kStatusDelay + MatchWords(
-			oldHeader.status,
-			newHeader.status,
-			oldHeader.statusRect.united(newHeader.statusRect).height());
-	const auto duration = kSwitchDuration + std::max(titleDelay, statusDelay);
+	const auto duration = std::max(
+		kSwitchDuration + titleDelay,
+		newHeader.status.prepareTransition(oldHeader.status));
 	const auto size = section->size();
 	// Cover the final controls where the new panel is still growing.
 	const auto above = current.header.paintBackdrop

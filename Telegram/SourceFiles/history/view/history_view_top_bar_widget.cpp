@@ -218,6 +218,22 @@ QString TopBarNameText(
 
 } // namespace
 
+struct TopBarWidget::StatusAnimation {
+	enum class Kind { Regular, Online, Custom, Connecting, Action, Emoji };
+	struct Key {
+		Kind kind;
+		QString text;
+
+		friend bool operator==(const Key&, const Key&) = default;
+	};
+
+	Key key = {};
+	QRect area;
+	ChatPanel::Status previous;
+	ChatPanel::Status current;
+	Ui::Animations::Simple elapsed;
+};
+
 struct TopBarWidget::EmojiInteractionSeenAnimation {
 	Ui::SendActionAnimation animation;
 	Ui::Animations::Basic scheduler;
@@ -263,6 +279,15 @@ TopBarWidget::TopBarWidget(
 #else
 	setAttribute(Qt::WA_OpaquePaintEvent);
 #endif // Q_OS_WIN
+
+	rpl::merge(
+		style::PaletteChanged(),
+		Core::XenonChatSettings::AnimateChatPanels.changes(),
+		Core::XenonChatSettings::AnimateWordByWord.changes()
+	) | rpl::on_next([this] {
+		_statusAnimation = nullptr;
+		update();
+	}, lifetime());
 
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -860,6 +885,145 @@ void TopBarWidget::paintBarContent(Painter &p, ChatPanel *panel) {
 	}
 }
 
+void TopBarWidget::paintSubtitle(
+		QPainter &p,
+		ChatPanel *panel,
+		QRect area,
+		const QString *custom,
+		crl::time now) {
+	const auto paint = [&](QPainter &q) {
+		q.setFont(st::dialogsTextFont);
+		if (!_chooseForReportReason
+			&& (paintConnectingState(q, area.x(), area.y(), width())
+				|| paintSendAction(
+					q,
+					area.x(),
+					area.y(),
+					area.width(),
+					width(),
+					st::historyStatusFgTyping,
+					now))) {
+			return false;
+		}
+		if (custom) {
+			q.setPen(st::historyStatusFg);
+			Ui::DrawTextLeft(q, area.x(), area.y(), width(), *custom);
+			return false;
+		}
+		paintStatus(q, area.x(), area.y(), area.width(), width());
+		return _activeChat.section != Section::Replies
+			&& _activeChat.section != Section::SavedSublist;
+	};
+	if (!panel && (!Core::XenonChatSettings::AnimateChatPanels.value()
+		|| anim::Disabled()
+		|| _chooseForReportReason
+		|| area.isEmpty())) {
+		_statusAnimation = nullptr;
+		paint(p);
+		return;
+	}
+	const auto size = QSize(width(), area.height());
+	const auto render = [&](QImage &image, const auto &draw) {
+		if (image.isNull()) {
+			const auto ratio = style::DevicePixelRatio();
+			image = QImage(size * ratio, QImage::Format_ARGB32_Premultiplied);
+			image.setDevicePixelRatio(ratio);
+		}
+		image.fill(Qt::transparent);
+		auto q = QPainter(&image);
+		q.translate(0, -area.y());
+		return draw(q);
+	};
+	const auto capture = [&](QPoint origin) {
+		auto result = ChatPanel::Status();
+		result.rect = QRect(origin, size);
+		auto image = QImage();
+		if (render(image, paint) && area.width() > 0) {
+			const auto x = style::RightToLeft()
+				? width() - area.x() - area.width()
+				: area.x();
+			result.words = SplitWords(_titlePeerText, x, area.width(), true);
+		}
+		CaptureWords(result.words, std::move(image), origin);
+		return result;
+	};
+	const auto origin = QPoint(0, area.y());
+	if (panel) {
+		const auto offset = p.worldTransform().map(origin);
+		panel->status = capture(panel->text.position + offset);
+		return;
+	}
+
+	using Key = StatusAnimation::Key;
+	using Kind = StatusAnimation::Kind;
+	const auto key = [&]() -> Key {
+		if (_connecting) {
+			return { Kind::Connecting, {} };
+		} else if (_sendAction) {
+			const auto seen = _emojiInteractionSeen.get();
+			if (seen && seen->till > now) {
+				return { Kind::Emoji, seen->text.toString() };
+			}
+			const auto action = _sendAction->actionText();
+			if (!action.isEmpty()) {
+				return { Kind::Action, action };
+			}
+		}
+		if (custom || _activeChat.section == Section::Replies
+			|| _activeChat.section == Section::SavedSublist) {
+			return { Kind::Custom, custom ? *custom : _customTitleText };
+		}
+		return {
+			_titlePeerTextOnline ? Kind::Online : Kind::Regular,
+			_titlePeerStatus,
+		};
+	}();
+	if (!_statusAnimation || _statusAnimation->area != area
+		|| _statusAnimation->current.rect.size() != size) {
+		_statusAnimation = std::make_unique<StatusAnimation>();
+		_statusAnimation->area = area;
+		_statusAnimation->key = key;
+		_statusAnimation->current = capture(origin);
+	}
+	auto &state = *_statusAnimation;
+	if (state.key != key) {
+		if (state.elapsed.animating()) {
+			auto image = QImage();
+			render(image, [&](QPainter &q) {
+				state.current.paintTransition(
+					q,
+					state.previous,
+					state.elapsed.value(0.));
+			});
+			state.previous = {
+				.rect = state.current.rect,
+				.words = { { std::move(image), origin } },
+			};
+			state.elapsed.stop();
+		} else {
+			state.previous = std::move(state.current);
+		}
+		state.key = key;
+		state.current = capture(origin);
+		const auto duration = state.current.prepareTransition(state.previous);
+		state.elapsed.start([this, area] {
+			update(0, area.y(), width(), area.height());
+		}, 0., duration, duration);
+	} else if (state.elapsed.animating()
+		&& state.current.words.size() == 1
+		&& (key.kind == Kind::Action
+			|| key.kind == Kind::Emoji
+			|| key.kind == Kind::Connecting)) {
+		render(state.current.words.front().image, paint);
+	}
+	if (state.elapsed.animating()) {
+		state.current.paintTransition(p, state.previous, state.elapsed.value(0.));
+	} else {
+		state.previous = {};
+		paint(p);
+	}
+}
+
 void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 	if (!_activeChat.key || _narrowRatio == 1.) {
 		return;
@@ -876,58 +1040,12 @@ void TopBarWidget::paintTopBar(QPainter &p, ChatPanel *panel) {
 
 	const auto now = crl::now();
 	const auto drawStatus = [&](const QString *custom = nullptr) {
-		const auto paint = [&](QPainter &q) {
-			q.setFont(st::dialogsTextFont);
-			if (!_chooseForReportReason
-				&& (paintConnectingState(q, statusleft, statustop, width())
-					|| paintSendAction(
-						q,
-						statusleft,
-						statustop,
-						statuswidth,
-						width(),
-						st::historyStatusFgTyping,
-						now))) {
-				return false;
-			}
-			if (custom) {
-				q.setPen(st::historyStatusFg);
-				Ui::DrawTextLeft(q, statusleft, statustop, width(), *custom);
-				return false;
-			}
-			paintStatus(q, statusleft, statustop, statuswidth, width());
-			return _activeChat.section != Section::Replies
-				&& _activeChat.section != Section::SavedSublist;
-		};
-		if (!panel) {
-			paint(p);
-			return;
-		}
-		const auto height = st::dialogsTextFont->height;
-		const auto offset = p.worldTransform().map(QPoint(0, statustop));
-		panel->statusRect = QRect(
-			panel->text.position + offset,
-			QSize(width(), height));
-		const auto ratio = style::DevicePixelRatio();
-		auto image = QImage(
-			panel->statusRect.size() * ratio,
-			QImage::Format_ARGB32_Premultiplied);
-		image.setDevicePixelRatio(ratio);
-		image.fill(Qt::transparent);
-		auto q = QPainter(&image);
-		q.translate(0, -statustop);
-		const auto plain = paint(q);
-		q.end();
-		if (plain && statuswidth > 0) {
-			const auto x = style::RightToLeft()
-				? width() - statusleft - statuswidth
-				: statusleft;
-			panel->status = SplitWords(_titlePeerText, x, statuswidth, true);
-		}
-		CaptureWords(
-			panel->status,
-			std::move(image),
-			panel->statusRect.topLeft());
+		paintSubtitle(p, panel, {
+			statusleft,
+			statustop,
+			statuswidth,
+			st::dialogsTextFont->height,
+		}, custom, now);
 	};
 
 	if (_chooseForReportReason) {
@@ -1285,6 +1403,8 @@ void TopBarWidget::setActiveChat(
 
 	_activeChat = activeChat;
 	_titleBadge.unload();
+	_statusAnimation = nullptr;
+	_titlePeerStatus.clear();
 	_titlePeerText.clear();
 	_back->clearState();
 	update();
@@ -1343,9 +1463,7 @@ void TopBarWidget::setActiveChat(
 			Info::Profile::NameValue(
 				topic->peer()
 			) | rpl::on_next([=](const QString &name) {
-				_titlePeerText.setText(st::dialogsTextStyle, name);
-				_titlePeerTextOnline = false;
-				update();
+				setPeerStatus(name, false);
 			}, _activeChatLifetime);
 
 			session().changes().topicUpdates(
@@ -2365,7 +2483,7 @@ void TopBarWidget::updateOnlineDisplay() {
 			text = tr::lng_chat_status_unaccessible(tr::now);
 		} else if (chat->participants.empty()) {
 			if (!_titlePeerText.isEmpty()) {
-				text = _titlePeerText.toString();
+				text = _titlePeerStatus;
 			} else if (chat->count <= 0) {
 				text = tr::lng_group_status(tr::now);
 			} else {
@@ -2437,13 +2555,19 @@ void TopBarWidget::updateOnlineDisplay() {
 			text = channel->isMegagroup() ? tr::lng_group_status(tr::now) : tr::lng_channel_status(tr::now);
 		}
 	}
-	if (_titlePeerText.toString() != text) {
-		_titlePeerText.setText(st::dialogsTextStyle, text);
-		_titlePeerTextOnline = titlePeerTextOnline;
-		updateMembersShowArea();
-		update();
-	}
+	setPeerStatus(text, titlePeerTextOnline);
 	updateOnlineDisplayTimer();
+}
+
+void TopBarWidget::setPeerStatus(const QString &text, bool online) {
+	if (_titlePeerStatus == text && _titlePeerTextOnline == online) {
+		return;
+	}
+	_titlePeerStatus = text;
+	_titlePeerText.setText(st::dialogsTextStyle, text);
+	_titlePeerTextOnline = online;
+	updateMembersShowArea();
+	update();
 }
 
 void TopBarWidget::updateOnlineDisplayTimer() {

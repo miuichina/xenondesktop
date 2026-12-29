@@ -162,6 +162,7 @@ protected:
 
 private:
 	struct EmojiInteractionSeenAnimation;
+	struct StatusAnimation;
 
 	[[nodiscard]] bool rootChatsListBar() const;
 	[[nodiscard]] bool communityChatsListBar() const;
@@ -214,6 +215,13 @@ private:
 	[[nodiscard]] TopBarBlurFrame makeBlurFrame();
 	void createBlurSurface();
 	[[nodiscard]] PeerData *titleNamePeer() const;
+	void setPeerStatus(const QString &text, bool online);
+	void paintSubtitle(
+		QPainter &p,
+		ChatPanel *panel,
+		QRect area,
+		const QString *custom,
+		crl::time now);
 	void paintStatus(
 		QPainter &p,
 		int left,
@@ -301,6 +309,8 @@ private:
 	float64 _narrowRatio = 0.;
 	int _narrowWidth = 0;
 
+	std::unique_ptr<StatusAnimation> _statusAnimation;
+	QString _titlePeerStatus;
 	Ui::Text::String _titlePeerText;
 	bool _titlePeerTextOnline = false;
 	int _leftTaken = 0;
