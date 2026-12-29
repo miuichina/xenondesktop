@@ -1322,7 +1322,7 @@ void ChatWidget::orderWidgets() {
 	_topBar->raise();
 	_topBarShadow->raise();
 	if (_bottomShadow) {
-		_bottomShadow->raise();
+		_bottomShadow->stackUnder(_scroll.get());
 	}
 	if (_kbScroll) {
 		_kbScroll->raise();

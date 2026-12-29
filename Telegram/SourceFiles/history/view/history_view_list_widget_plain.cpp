@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "window/main_window.h"
 #include "window/section_widget.h"
 #include "window/window_adaptive.h"
 #include "window/window_session_controller.h"
@@ -85,7 +86,8 @@ void WindowListDelegate::paintChatBackground(
 		not_null<Ui::ChatTheme*> theme,
 		QRect clip) const {
 	const auto st = _window->chatStyle();
-	if (st->surface() == Ui::ChatSurface::Page) {
+	if (st->surface() == Ui::ChatSurface::Page
+		&& !Window::UseWallpaperBackdrop()) {
 		QPainter(section).fillRect(clip, Ui::PageSurfaceColor(*st));
 	} else {
 		Window::SectionWidget::PaintBackground(_window, theme, section, clip);
