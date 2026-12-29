@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ayu/deleted_messages.h"
 
+#include "api/api_media.h"
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
 #include "base/random.h"
@@ -46,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/image/image.h"
 
 #include <QtCore/QBuffer>
+#include <QtCore/QFile>
 
 namespace Api {
 namespace {
@@ -248,6 +250,107 @@ void SendSimpleMedia(SendAction action, MTPInputMedia inputMedia) {
 	return result;
 }
 
+// A cached GIF can play after Telegram stops accepting its reference.
+// Keep the original pending message, reply, options and random id.
+void UploadCachedGif(
+		not_null<DocumentData*> gif,
+		FullMsgId localId,
+		Fn<void(MTPInputMedia)> done,
+		Fn<void()> fail) {
+	const auto session = &gif->session();
+	const auto id = gif->id;
+	const auto size = gif->size;
+	const auto pending = [=]() -> HistoryItem* {
+		const auto item = session->data().message(localId);
+		return (item && item->isSending() && item->media()
+			&& item->media()->document() == gif && gif->id == id)
+			? item
+			: nullptr;
+	};
+	if (!pending()) {
+		return;
+	} else if (!gif->isGifv() || gif->forbidsFileSave()
+		|| size <= 0 || size > Storage::kUseBigFilesFrom) {
+		fail();
+		return;
+	}
+	const auto weak = base::make_weak(session);
+	const auto upload = [=](std::shared_ptr<FilePrepareResult> file) {
+		if (!pending()) {
+			return;
+		} else if (!file || gif->forbidsFileSave()) {
+			fail();
+			return;
+		}
+		auto &uploader = session->uploader();
+		const auto lifetime = std::make_shared<rpl::lifetime>();
+		uploader.secondaryFileReady(
+		) | rpl::filter([=](const Storage::UploadedMedia &data) {
+			return data.fullId == localId;
+		}) | rpl::on_next([=](const Storage::UploadedMedia &data) {
+			lifetime->destroy();
+			if (const auto item = pending()) {
+				if (gif->forbidsFileSave()) {
+					fail();
+				} else {
+					done(PrepareUploadedDocument(item, data.info));
+				}
+			}
+		}, *lifetime);
+		uploader.secondaryFileFailed(
+		) | rpl::filter([=](FullMsgId failed) {
+			return failed == localId;
+		}) | rpl::on_next([=] {
+			lifetime->destroy();
+			if (pending()) {
+				fail();
+			}
+		}, *lifetime);
+		session->data().itemRemoved(
+		) | rpl::filter([=](not_null<const HistoryItem*> item) {
+			return item->fullId() == localId;
+		}) | rpl::on_next([=] {
+			lifetime->destroy();
+			session->uploader().cancel(localId);
+		}, *lifetime);
+		uploader.upload(localId, file);
+	};
+	const auto location = gif->location(true);
+	const auto mime = gif->mimeString();
+	const auto prepare = [=](QByteArray bytes) {
+		crl::async([=, bytes = std::move(bytes)]() mutable {
+			if (bytes.size() != size && location.check() && location.accessEnable()) {
+				const auto guard = gsl::finally([&] { location.accessDisable(); });
+				auto file = QFile(location.name());
+				if (file.open(QIODevice::ReadOnly) && file.size() == size) {
+					bytes = file.read(size);
+				}
+			}
+			// A looping video thumbnail is not the original file.
+			auto file = std::shared_ptr<FilePrepareResult>();
+			if (bytes.size() == size) {
+				file = MakePreparedFile({
+					.id = base::RandomValue<uint64>(),
+					.type = SendMediaType::SecondaryFile,
+				});
+				file->filename = u"animation.mp4"_q;
+				file->filemime = mime;
+				file->filesize = size;
+				file->setFileData(bytes);
+			}
+			crl::on_main(weak, [=] { upload(file); });
+		});
+	};
+	const auto media = gif->activeMediaView();
+	if (media && media->bytes().size() == size) {
+		prepare(media->bytes());
+	} else {
+		gif->owner().cache().get(gif->cacheKey(), [=](QByteArray &&bytes) {
+			prepare(std::move(bytes));
+		});
+	}
+}
+
 template <typename MediaData>
 void SendExistingMedia(
 		MessageToSend &&message,
@@ -371,7 +474,10 @@ void SendExistingMedia(
 		return;
 	}
 
-	const auto performRequest = [=](const auto &repeatRequest, bool retriedGif) -> void {
+	const auto performRequest = [=](
+			const auto &repeatRequest,
+			bool retriedGif,
+			std::optional<MTPInputMedia> uploaded) -> void {
 		auto &histories = history->owner().histories();
 		const auto session = &history->session();
 		const auto usedFileReference = media->fileReference();
@@ -383,7 +489,7 @@ void SendExistingMedia(
 				MTP_flags(sendFlags),
 				peer->input(),
 				Data::Histories::ReplyToPlaceholder(),
-				inputMedia(),
+				uploaded ? *uploaded : inputMedia(),
 				MTP_string(captionText),
 				MTP_long(randomId),
 				MTPReplyMarkup(),
@@ -397,22 +503,36 @@ void SendExistingMedia(
 				SuggestToMTP(action.options.suggest)
 			), [=](const MTPUpdates &result, const MTP::Response &response) {
 		}, [=](const MTP::Error &error, const MTP::Response &response) {
-			if (!retriedGif && error.code() == 400
-				&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
-				api->refreshFileReference(origin, [=](const auto &result) {
-					if (media->fileReference() != usedFileReference) {
-						repeatRequest(repeatRequest,
-							std::holds_alternative<Data::FileOriginSavedGifs>(origin.data));
-					} else {
-						api->sendMessageFail(error, peer, randomId, newId);
-					}
-				});
-			} else {
+			const auto fail = [=] {
 				api->sendMessageFail(error, peer, randomId, newId);
+			};
+			if (uploaded || error.code() != 400
+				|| !error.type().startsWith(u"FILE_REFERENCE_"_q)) {
+				fail();
+				return;
+			}
+			const auto gif = std::get_if<Data::FileOriginSavedGifs>(&origin.data);
+			const auto gifId = gif ? gif->documentId : DocumentId(0);
+			const auto retry = [=] {
+				if (!retriedGif && media->fileReference() != usedFileReference) {
+					repeatRequest(repeatRequest, gifId != 0, std::nullopt);
+				} else if (gifId) {
+					UploadCachedGif(session->data().document(gifId), newId, [=](
+							MTPInputMedia result) {
+						repeatRequest(repeatRequest, true, std::move(result));
+					}, fail);
+				} else {
+					fail();
+				}
+			};
+			if (retriedGif || media->fileReference() != usedFileReference) {
+				retry();
+			} else {
+				api->refreshFileReference(origin, [=](const auto &) { retry(); });
 			}
 		});
 	};
-	performRequest(performRequest, false);
+	performRequest(performRequest, false, std::nullopt);
 
 	api->finishForwarding(action);
 }
