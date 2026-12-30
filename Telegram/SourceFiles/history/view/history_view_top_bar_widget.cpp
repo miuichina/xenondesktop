@@ -891,18 +891,35 @@ void TopBarWidget::paintSubtitle(
 		QRect area,
 		const QString *custom,
 		crl::time now) {
+	const auto seen = _emojiInteractionSeen.get();
+	const auto watching = seen && seen->till > now;
+	const auto action = [&]() -> std::optional<SendActionPainter::Layout> {
+		if (_chooseForReportReason || _connecting || !_sendAction) {
+			return std::nullopt;
+		} else if (!watching) {
+			return _sendAction->layout(area.width());
+		}
+		const auto skip = seen->animation.width();
+		return SendActionPainter::Layout{
+			.text = seen->text,
+			.animation = seen->animation,
+			.textLeft = skip,
+			.textWidth = area.width() - 2 * skip,
+		};
+	}();
 	const auto paint = [&](QPainter &q) {
 		q.setFont(st::dialogsTextFont);
 		if (!_chooseForReportReason
-			&& (paintConnectingState(q, area.x(), area.y(), width())
-				|| paintSendAction(
-					q,
-					area.x(),
-					area.y(),
-					area.width(),
-					width(),
-					st::historyStatusFgTyping,
-					now))) {
+			&& paintConnectingState(q, area.x(), area.y(), width())) {
+			return false;
+		} else if (action) {
+			action->paint(
+				q,
+				area.x(),
+				area.y(),
+				width(),
+				st::historyStatusFgTyping,
+				now);
 			return false;
 		}
 		if (custom) {
@@ -934,17 +951,52 @@ void TopBarWidget::paintSubtitle(
 		q.translate(0, -area.y());
 		return draw(q);
 	};
+	const auto paintIndicator = [&](QImage &image) {
+		const auto margin = st::lineWidth;
+		if (image.isNull()) {
+			const auto ratio = style::DevicePixelRatio();
+			const auto size = QSize(
+				action->animation.width() + 2 * margin,
+				area.height());
+			image = QImage(size * ratio, QImage::Format_ARGB32_Premultiplied);
+			image.setDevicePixelRatio(ratio);
+		}
+		image.fill(Qt::transparent);
+		auto q = QPainter(&image);
+		action->animation.paint(
+			q,
+			st::historyStatusFgTyping,
+			margin,
+			st::normalFont->ascent,
+			width(),
+			now);
+	};
 	const auto capture = [&](QPoint origin) {
 		auto result = ChatPanel::Status();
 		result.rect = QRect(origin, size);
 		auto image = QImage();
-		if (render(image, paint) && area.width() > 0) {
+		if (action) {
+			const auto x = area.x() + action->textLeft;
+			render(image, [&](QPainter &q) {
+				q.setFont(st::dialogsTextFont);
+				q.setPen(st::historyStatusFgTyping);
+				action->text.drawElided(q, x, area.y(), action->textWidth);
+			});
+			result.words = SplitWords(action->text, x, action->textWidth, true);
+		} else if (render(image, paint) && area.width() > 0) {
 			const auto x = style::RightToLeft()
 				? width() - area.x() - area.width()
 				: area.x();
 			result.words = SplitWords(_titlePeerText, x, area.width(), true);
 		}
 		CaptureWords(result.words, std::move(image), origin);
+		if (action) {
+			const auto x = area.x() + action->animationLeft - st::lineWidth;
+			auto &indicator = result.words.emplace_back();
+			indicator.position = origin + QPoint(x, 0);
+			indicator.indicator = true;
+			paintIndicator(indicator.image);
+		}
 		return result;
 	};
 	const auto origin = QPoint(0, area.y());
@@ -959,15 +1011,10 @@ void TopBarWidget::paintSubtitle(
 	const auto key = [&]() -> Key {
 		if (_connecting) {
 			return { Kind::Connecting, {} };
-		} else if (_sendAction) {
-			const auto seen = _emojiInteractionSeen.get();
-			if (seen && seen->till > now) {
-				return { Kind::Emoji, seen->text.toString() };
-			}
-			const auto action = _sendAction->actionText();
-			if (!action.isEmpty()) {
-				return { Kind::Action, action };
-			}
+		} else if (action) {
+			return watching
+				? Key{ Kind::Emoji, seen->text.toString() }
+				: Key{ Kind::Action, _sendAction->actionText() };
 		}
 		if (custom || _activeChat.section == Section::Replies
 			|| _activeChat.section == Section::SavedSublist) {
@@ -988,17 +1035,9 @@ void TopBarWidget::paintSubtitle(
 	auto &state = *_statusAnimation;
 	if (state.key != key) {
 		if (state.elapsed.animating()) {
-			auto image = QImage();
-			render(image, [&](QPainter &q) {
-				state.current.paintTransition(
-					q,
-					state.previous,
-					state.elapsed.value(0.));
-			});
-			state.previous = {
-				.rect = state.current.rect,
-				.words = { { std::move(image), origin } },
-			};
+			state.previous = state.current.transitionFrame(
+				state.previous,
+				state.elapsed.value(0.));
 			state.elapsed.stop();
 		} else {
 			state.previous = std::move(state.current);
@@ -1009,12 +1048,12 @@ void TopBarWidget::paintSubtitle(
 		state.elapsed.start([this, area] {
 			update(0, area.y(), width(), area.height());
 		}, 0., duration, duration);
-	} else if (state.elapsed.animating()
-		&& state.current.words.size() == 1
-		&& (key.kind == Kind::Action
-			|| key.kind == Kind::Emoji
-			|| key.kind == Kind::Connecting)) {
-		render(state.current.words.front().image, paint);
+	} else if (state.elapsed.animating()) {
+		if (action) {
+			paintIndicator(state.current.words.back().image);
+		} else if (key.kind == Kind::Connecting) {
+			render(state.current.words.front().image, paint);
+		}
 	}
 	if (state.elapsed.animating()) {
 		state.current.paintTransition(p, state.previous, state.elapsed.value(0.));
@@ -1229,38 +1268,6 @@ PeerData *TopBarWidget::titleNamePeer() const {
 		: sublist
 		? sublist->sublistPeer().get()
 		: nullptr;
-}
-
-bool TopBarWidget::paintSendAction(
-		QPainter &p,
-		int x,
-		int y,
-		int availableWidth,
-		int outerWidth,
-		style::color fg,
-		crl::time now) {
-	if (!_sendAction) {
-		return false;
-	}
-	const auto seen = _emojiInteractionSeen.get();
-	if (!seen || seen->till <= now) {
-		return _sendAction->paint(p, x, y, availableWidth, outerWidth, fg, now);
-	}
-	const auto animationWidth = seen->animation.width();
-	const auto extraAnimationWidth = animationWidth * 2;
-	seen->animation.paint(
-		p,
-		fg,
-		x,
-		y + st::normalFont->ascent,
-		outerWidth,
-		now);
-
-	x += animationWidth;
-	availableWidth -= extraAnimationWidth;
-	p.setPen(fg);
-	seen->text.drawElided(p, x, y, availableWidth);
-	return true;
 }
 
 bool TopBarWidget::paintConnectingState(

@@ -41,10 +41,15 @@ struct ChatPanel {
 		bool unchanged = false;
 		QString content = {};
 		crl::time delay = 0;
+		float64 opacity = 1.;
+		bool indicator = false;
 	};
 
 	struct Status {
 		[[nodiscard]] crl::time prepareTransition(Status &from);
+		[[nodiscard]] Status transitionFrame(
+			const Status &from,
+			float64 elapsed) const;
 		void paintTransition(
 			QPainter &p,
 			const Status &from,

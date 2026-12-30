@@ -34,6 +34,8 @@ constexpr auto kMessageDelay = crl::time(35);
 [[nodiscard]] bool SameText(const ChatPanel::Part &a, const ChatPanel::Part &b) {
 	if (a.image.isNull() || b.image.isNull()) {
 		return false;
+	} else if (a.indicator || b.indicator) {
+		return a.indicator && b.indicator && a.image.size() == b.image.size();
 	}
 	return (a.content.isEmpty() && b.content.isEmpty())
 		? (a.image == b.image)
@@ -78,32 +80,57 @@ constexpr auto kMessageDelay = crl::time(35);
 	auto last = crl::time(0);
 	auto delay = crl::time(0);
 	for (auto &word : from) {
-		if (!word.image.isNull()) {
+		if (!word.image.isNull() && !word.indicator) {
 			word.delay = delay;
 			last = delay;
 			delay += step(word);
 		}
 	}
+	const auto clearTime = [&](QRect box, int first) {
+		auto result = crl::time(0);
+		for (auto j = first; j < from.size(); ++j) {
+			const auto &old = from[j];
+			if (old.indicator || old.image.isNull()) {
+				continue;
+			}
+			const auto other = WordRect(old);
+			if (!box.intersects(other)) {
+				continue;
+			}
+			// Invert easeOutQuint at the point the next word clears this row.
+			const auto distance = other.bottom() + 1 - box.top();
+			const auto left = std::max(0., 1. - float64(distance) / lineHeight);
+			const auto wait = kSwitchDuration * (1. - std::pow(left, .2));
+			accumulate_max(result, old.delay + crl::time(std::ceil(wait)));
+		}
+		return result;
+	};
+	auto slideDelay = crl::time(0);
+	if (lineHeight > 0 && ranges::any_of(to, &ChatPanel::Part::indicator)) {
+		for (auto i = 0; i != to.size(); ++i) {
+			const auto &word = to[i];
+			if (!word.unchanged || word.indicator
+				|| paired[i].position.x() == word.position.x()) {
+				continue;
+			}
+			const auto path = WordRect(paired[i]).united(WordRect(word));
+			accumulate_max(slideDelay, clearTime(path, 0));
+		}
+		accumulate_max(last, slideDelay);
+	}
 	delay = 0;
 	for (auto i = 0; i != to.size(); ++i) {
 		auto &word = to[i];
-		if (word.unchanged) {
+		if (word.indicator) {
+			continue;
+		} else if (word.unchanged) {
+			if (paired[i].position.x() != word.position.x()) {
+				word.delay = slideDelay;
+			}
 			continue;
 		}
 		if (stagger && lineHeight > 0) {
-			const auto box = WordRect(word);
-			for (auto j = i + 1; j < from.size(); ++j) {
-				const auto &old = from[j];
-				const auto other = WordRect(old);
-				if (!box.intersects(other)) {
-					continue;
-				}
-				// Invert easeOutQuint at the point the next word clears this row.
-				const auto distance = other.bottom() + 1 - box.top();
-				const auto left = std::max(0., 1. - float64(distance) / lineHeight);
-				const auto wait = kSwitchDuration * (1. - std::pow(left, .2));
-				accumulate_max(delay, old.delay + crl::time(std::ceil(wait)));
-			}
+			accumulate_max(delay, clearTime(WordRect(word), i + 1));
 		}
 		word.delay = delay;
 		accumulate_max(last, delay);
@@ -145,13 +172,14 @@ void DrawPart(
 		anim::interpolate(a.y(), b.y(), ratio));
 }
 
-void PaintWords(
-		QPainter &p,
+template <typename Callback>
+void VisitWords(
 		const std::vector<ChatPanel::Part> &before,
 		const std::vector<ChatPanel::Part> &after,
 		int height,
 		crl::time start,
-		float64 elapsed) {
+		float64 elapsed,
+		Callback draw) {
 	const auto ratio = [&](const ChatPanel::Part &part) {
 		const auto t = (elapsed - start - part.delay) / kSwitchDuration;
 		return anim::easeOutQuint(1., std::clamp(t, 0., 1.));
@@ -160,18 +188,37 @@ void PaintWords(
 		const auto &word = after[i];
 		const auto t = ratio(word);
 		if (word.unchanged) {
-			DrawPart(p, word, MovePart(before[i].position, word.position, t), 1.);
+			const auto &old = before[i];
+			draw(
+				word,
+				MovePart(old.position, word.position, t),
+				old.opacity + (1. - old.opacity) * t);
 		} else {
 			const auto dy = anim::interpolate(height, 0, t);
-			DrawPart(p, word, word.position + QPoint(0, dy), t);
+			draw(word, word.position + QPoint(0, dy), t);
 		}
 	}
 	for (auto i = after.size(); i < before.size(); ++i) {
 		const auto &word = before[i];
 		const auto t = ratio(word);
 		const auto dy = anim::interpolate(0, height, t);
-		DrawPart(p, word, word.position - QPoint(0, dy), 1. - t);
+		draw(word, word.position - QPoint(0, dy), word.opacity * (1. - t));
 	}
+}
+
+void PaintWords(
+		QPainter &p,
+		const std::vector<ChatPanel::Part> &before,
+		const std::vector<ChatPanel::Part> &after,
+		int height,
+		crl::time start,
+		float64 elapsed) {
+	VisitWords(before, after, height, start, elapsed, [&](
+			const ChatPanel::Part &word,
+			QPoint position,
+			float64 opacity) {
+		DrawPart(p, word, position, opacity);
+	});
 }
 
 void PaintPanel(
@@ -311,6 +358,32 @@ crl::time ChatPanel::Status::prepareTransition(Status &from) {
 	}
 	return kSwitchDuration + kStatusDelay
 		+ MatchWords(from.words, words, from.rect.united(rect).height());
+}
+
+auto ChatPanel::Status::transitionFrame(
+		const Status &from,
+		float64 elapsed) const -> Status {
+	auto result = Status();
+	result.rect = from.rect.united(rect);
+	VisitWords(
+		from.words,
+		words,
+		result.rect.height(),
+		kStatusDelay,
+		elapsed,
+		[&](const Part &word, QPoint position, float64 opacity) {
+			const auto box = QRect(position, WordRect(word).size());
+			if (opacity > 0. && result.rect.intersects(box)) {
+				result.words.push_back({
+					.image = word.image,
+					.position = position,
+					.content = word.content,
+					.opacity = opacity,
+					.indicator = word.indicator,
+				});
+			}
+		});
+	return result;
 }
 
 void ChatPanel::Status::paintTransition(

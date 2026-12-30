@@ -140,6 +140,42 @@ bool SendActionPainter::updateNeedsAnimating(
 	return updateNeedsAnimating(now, true);
 }
 
+auto SendActionPainter::layout(int availableWidth) const
+-> std::optional<Layout> {
+	if (!_sendActionAnimation) {
+		return std::nullopt;
+	}
+	const auto width = _sendActionAnimation.width();
+	const auto skip = _animationLeft ? 2 * width : width;
+	const auto inlineIcon = _animationLeft
+		&& (availableWidth >= _animationLeft + skip);
+	return Layout{
+		.text = _sendActionText,
+		.animation = _sendActionAnimation,
+		.textLeft = inlineIcon ? 0 : width,
+		.textWidth = inlineIcon ? availableWidth : availableWidth - skip,
+		.animationLeft = inlineIcon ? _animationLeft : 0,
+	};
+}
+
+void SendActionPainter::Layout::paint(
+		QPainter &p,
+		int x,
+		int y,
+		int outerWidth,
+		style::color color,
+		crl::time now) const {
+	animation.paint(
+		p,
+		color,
+		x + animationLeft,
+		y + st::normalFont->ascent,
+		outerWidth,
+		now);
+	p.setPen(color);
+	text.drawElided(p, x + textLeft, y, textWidth);
+}
+
 bool SendActionPainter::paint(
 		QPainter &p,
 		int x,
@@ -148,32 +184,8 @@ bool SendActionPainter::paint(
 		int outerWidth,
 		style::color color,
 		crl::time ms) {
-	if (_sendActionAnimation) {
-		const auto animationWidth = _sendActionAnimation.width();
-		const auto extraAnimationWidth = _animationLeft
-			? animationWidth * 2
-			: 0;
-		const auto left
-			= (availableWidth < _animationLeft + extraAnimationWidth)
-				? 0
-				: _animationLeft;
-		_sendActionAnimation.paint(
-			p,
-			color,
-			left + x,
-			y + st::normalFont->ascent,
-			outerWidth,
-			ms);
-		// availableWidth should be the same
-		// if an animation is in the middle of text.
-		if (!left) {
-			x += animationWidth;
-			availableWidth -= _animationLeft
-				? extraAnimationWidth
-				: animationWidth;
-		}
-		p.setPen(color);
-		_sendActionText.drawElided(p, x, y, availableWidth);
+	if (const auto action = layout(availableWidth)) {
+		action->paint(p, x, y, outerWidth, color, ms);
 		return true;
 	}
 	return false;

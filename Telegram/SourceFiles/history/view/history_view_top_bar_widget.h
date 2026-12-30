@@ -194,14 +194,6 @@ private:
 	void unrippleMenuButton();
 
 	void handleEmojiInteractionSeen(const QString &emoticon);
-	bool paintSendAction(
-		QPainter &p,
-		int x,
-		int y,
-		int availableWidth,
-		int outerWidth,
-		style::color fg,
-		crl::time now);
 
 	void updateConnectingState();
 	void updateAdaptiveLayout();

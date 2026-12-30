@@ -34,6 +34,23 @@ public:
 
 	void setTopic(Data::ForumTopic *topic);
 
+	struct Layout {
+		const Ui::Text::String &text;
+		const Ui::SendActionAnimation &animation;
+		int textLeft = 0;
+		int textWidth = 0;
+		int animationLeft = 0;
+
+		void paint(
+			QPainter &p,
+			int x,
+			int y,
+			int outerWidth,
+			style::color color,
+			crl::time now) const;
+	};
+	[[nodiscard]] std::optional<Layout> layout(int availableWidth) const;
+
 	bool paint(
 		QPainter &p,
 		int x,
