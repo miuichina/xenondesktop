@@ -10,11 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/object_ptr.h"
 #include "ui/wrap/slide_wrap.h"
 
-namespace HistoryView {
-class BlurBackground;
-struct BlurBackdrop;
-} // namespace HistoryView
-
 namespace Ui {
 
 struct MessageBarContent;
@@ -38,8 +33,6 @@ public:
 	void raise();
 	void customEmojiRepaint();
 	void finishAnimating();
-	void setBlurBackdrop(Fn<HistoryView::BlurBackdrop(QRect)> backdrop);
-	void invalidateBlurBackdrop();
 
 	void setShadowGeometryPostprocess(Fn<QRect(QRect)> postprocess);
 
@@ -66,7 +59,6 @@ private:
 
 	Ui::SlideWrap<> _wrap;
 	std::unique_ptr<Ui::MessageBar> _bar;
-	std::unique_ptr<HistoryView::BlurBackground> _blur;
 
 	struct {
 		RightButton button = { nullptr };

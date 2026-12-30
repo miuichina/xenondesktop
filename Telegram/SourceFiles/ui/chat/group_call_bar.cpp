@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/group_call_bar.h"
 
+#include "history/view/history_view_top_bar_blur.h"
+
 #include "base/unixtime.h"
 #include "lang/lang_keys.h"
 #include "styles/palette.h"
@@ -120,11 +122,7 @@ GroupCallBar::GroupCallBar(
 	_wrap.hide(anim::type::instant);
 	_shadow->hide();
 
-	_wrap.entity()->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
-	}, lifetime());
-	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
+	HistoryView::TopBars::SetupBackground(&_wrap, st::historyComposeAreaBg);
 
 	auto copy = std::move(
 		content
@@ -274,8 +272,6 @@ void GroupCallBar::setupRightButton(not_null<RoundButton*> button) {
 }
 
 void GroupCallBar::paint(QPainter &p) {
-	p.fillRect(_inner->rect(), st::historyComposeAreaBg);
-
 	const auto narrow = (_inner->width() < st::columnMinimalWidthLeft / 2);
 	if (!narrow) {
 		paintTitleAndStatus(p);

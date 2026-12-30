@@ -359,7 +359,7 @@ private:
 
 	object_ptr<Ui::RpWidget> _searchControls;
 	std::unique_ptr<HistoryView::BlurBackground> _headerBlur;
-	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
+	std::array<HistoryView::BlurBackdropCache, 3> _blurContentCache;
 	QImage _headerBlurImage;
 	QRect _headerBlurRect;
 	object_ptr<HistoryView::TopBarWidget> _subsectionTopBar = { nullptr };
@@ -378,6 +378,7 @@ private:
 	object_ptr<Ui::FadeWrapScaled<Ui::IconButton>> _lockUnlock;
 	object_ptr<Ui::FadeWrapScaled<Ui::IconButton>> _addStory;
 
+	HistoryView::TopBars _listBars;
 	std::unique_ptr<Ui::MoreChatsBar> _moreChatsBar;
 
 	std::unique_ptr<Ui::PlainShadow> _forumTopShadow;

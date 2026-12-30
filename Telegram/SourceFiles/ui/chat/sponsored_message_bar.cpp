@@ -275,7 +275,6 @@ void FillSponsoredMessageBar(
 
 	const auto draw = [=](QPainter &p) {
 		const auto r = widget->rect();
-		p.fillRect(r, st::historyPinnedBg);
 		widget->paintRipple(p, 0, 0);
 		const auto leftPadding = st::msgReplyBarSkip + st::msgReplyBarSkip;
 		const auto rightPadding = st::msgReplyBarSkip;

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/more_chats_bar.h"
 
+#include "history/view/history_view_top_bar_blur.h"
 #include "lang/lang_keys.h"
 #include "ui/text/text_options.h"
 #include "ui/widgets/buttons.h"
@@ -29,11 +30,7 @@ MoreChatsBar::MoreChatsBar(
 	_wrap.hide(anim::type::instant);
 	_shadow->hide();
 
-	_wrap.entity()->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
-	}, lifetime());
-	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
+	HistoryView::TopBars::SetupBackground(&_wrap, st::historyComposeAreaBg);
 
 	auto copy = std::move(
 		content
@@ -113,8 +110,6 @@ void MoreChatsBar::setupInner() {
 }
 
 void MoreChatsBar::paint(QPainter &p) {
-	p.fillRect(_inner->rect(), st::historyComposeAreaBg);
-
 	const auto width = std::max(
 		_inner->width(),
 		st::columnMinimalWidthLeft);

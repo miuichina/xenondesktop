@@ -637,6 +637,7 @@ private:
 	[[nodiscard]] float composeBlurStrength() const;
 	void paintComposeBackground(Painter &p, QRect area);
 	void createComposeBlurSurface();
+	[[nodiscard]] Ui::FlatButton *visibleActionButton() const;
 	[[nodiscard]] QRect fieldBackgroundRect() const;
 
 	[[nodiscard]] InlineBotQuery parseInlineBotQuery() const;
@@ -889,7 +890,7 @@ private:
 
 	object_ptr<Ui::IconButton> _fieldBarCancel;
 
-	std::unique_ptr<Ui::RpWidget> _topBars;
+	std::unique_ptr<HistoryView::TopBars> _topBars;
 
 	std::unique_ptr<HistoryView::TranslateBar> _translateBar;
 	int _translateBarHeight = 0;

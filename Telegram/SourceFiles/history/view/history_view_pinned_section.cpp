@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_pinned_section.h"
+#include "ui/painter.h"
 
 #include "history/view/history_view_message_shot.h"
 
@@ -154,14 +155,20 @@ PinnedWidget::PinnedWidget(
 	: nullptr)
 , _topBar(this, controller)
 , _topBarShadow(this)
-, _translateBar(std::make_unique<TranslateBar>(this, controller, _history))
+, _translateBars(this, this, [this](QRect area) {
+	return _barBlur.render(area);
+})
+, _translateBar(std::make_unique<TranslateBar>(
+	&_translateBars,
+	controller,
+	_history))
 , _scroll(std::make_unique<Ui::ElasticScroll>(
 	this,
 	controller->chatStyle()->value(lifetime(), st::historyScroll)))
 , _clearButton(std::make_unique<Ui::FlatButton>(
 	this,
 	QString(),
-	st::historyComposeButton))
+	st::historyComposeBarButton))
 , _cornerButtons(
 		_scroll.get(),
 		controller->chatStyle(),
@@ -169,6 +176,7 @@ PinnedWidget::PinnedWidget(
 	controller->chatStyle()->paletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->updateBars();
+		_barBlur.invalidate();
 	}, _scroll->lifetime());
 
 	rpl::combine(
@@ -219,7 +227,7 @@ PinnedWidget::PinnedWidget(
 		searchInPinned();
 	}, _topBar->lifetime());
 
-	_translateBar->raise();
+	_translateBars.raise();
 	_topBarShadow->raise();
 	controller->adaptive().value(
 	) | rpl::on_next([=] {
@@ -232,6 +240,18 @@ PinnedWidget::PinnedWidget(
 		&controller->session(),
 		static_cast<ListDelegate*>(this)));
 	_inner->lower();
+	_barBlur.setup(
+		this,
+		_scroll.get(),
+		_inner.data(),
+		_topBar.data(),
+		nullptr,
+		[this](bool) {
+			_translateBars.invalidateBlurBackdrop();
+			if (!_clearButton->isHidden()) {
+				update(_clearButton->geometry());
+			}
+		});
 	_scroll->move(0, _topBar->height());
 	_scroll->show();
 	_scroll->setOverscrollBg(QColor(0, 0, 0, 0));
@@ -515,6 +535,7 @@ QPixmap PinnedWidget::grabForShowAnimation(const Window::SectionSlideParams &par
 	if (params.withTopBarShadow) _topBarShadow->hide();
 	auto result = grabWithChatStyle(this, _theme);
 	if (params.withTopBarShadow) _topBarShadow->show();
+	_translateBars.hide();
 	_translateBar->hide();
 	return result;
 }
@@ -643,7 +664,11 @@ void PinnedWidget::updateControlsGeometry() {
 	_clearButton->move(0, bottom);
 	const auto controlsHeight = 0;
 	auto top = _topBar->height();
-	_translateBar->move(0, top);
+	_translateBars.setGeometry(
+		0,
+		top,
+		contentWidth,
+		_translateBarHeight ? _translateBarHeight + st::lineWidth : 0);
 	_translateBar->resizeToWidth(contentWidth);
 	top += _translateBarHeight;
 	const auto scrollHeight = bottom - top - controlsHeight;
@@ -677,6 +702,11 @@ void PinnedWidget::paintEvent(QPaintEvent *e) {
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
 	paintChatBackground(this, _theme.get(), bg);
+	const auto area = _clearButton->geometry();
+	if (!_clearButton->isHidden() && e->rect().intersects(area)) {
+		auto p = Painter(this);
+		_barBlur.paintBottom(p, area, st::historyComposeButtonBg);
+	}
 }
 
 void PinnedWidget::onScroll() {
@@ -705,6 +735,7 @@ void PinnedWidget::showFinishedHook() {
 	applyChatStyle(_theme);
 	_topBar->setAnimatingMode(false);
 	_inner->showFinished();
+	_translateBars.show();
 	_translateBar->show();
 }
 

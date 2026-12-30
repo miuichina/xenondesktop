@@ -40,7 +40,6 @@ public:
 	[[nodiscard]] int height() const;
 	[[nodiscard]] rpl::producer<int> heightValue() const;
 	void toggleContent(bool visible);
-	[[nodiscard]] Ui::RpWidget *backgroundWidget() { return _wrapped.entity(); }
 
 	void show() {
 		setVisible(true);

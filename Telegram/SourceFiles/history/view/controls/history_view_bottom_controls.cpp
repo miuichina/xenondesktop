@@ -85,11 +85,7 @@ void BottomControls::setBlurBackdrop(
 		, Platform::WallpaperBackdropChanges()
 #endif // Q_OS_WIN
 	) | rpl::on_next([=] {
-		const auto enabled = BlurEffectsEnabled(this)
-#ifdef Q_OS_WIN
-			|| Window::UseWallpaperBackdrop()
-#endif // Q_OS_WIN
-			;
+		const auto enabled = BarBackdropEnabled(this);
 		_composeStyle->bgColor = enabled
 			? st::transparent
 			: st::historyComposeButton.bgColor;
@@ -473,7 +469,9 @@ void BottomControls::setupAboutHiddenAuthor() {
 		auto p = Painter(_aboutHiddenAuthor.get());
 		auto rect = _aboutHiddenAuthor->rect();
 
-		p.fillRect(rect, st::historyReplyBg);
+		if (!_blur || !BarBackdropEnabled(this)) {
+			p.fillRect(rect, st::historyReplyBg);
+		}
 
 		p.setFont(st::normalFont);
 		p.setPen(st::windowSubTextFg);

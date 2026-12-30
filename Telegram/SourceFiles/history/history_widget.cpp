@@ -307,7 +307,10 @@ HistoryWidget::HistoryWidget(
 , _api(&controller->session().mtp())
 , _updateEditTimeLeftDisplay([=] { updateField(); })
 , _fieldBarCancel(this, st::historyReplyCancel)
-, _topBars(std::make_unique<Ui::RpWidget>(this))
+, _topBars(std::make_unique<HistoryView::TopBars>(
+	this,
+	this,
+	[this](QRect area) { return renderBlurBackdrop(area, 1.f); }))
 , _topBar(this, controller)
 , _scroll(
 	this,
@@ -341,20 +344,20 @@ HistoryWidget::HistoryWidget(
 , _unblock(
 	this,
 	tr::lng_unblock_button(tr::now, tr::upper),
-	st::historyUnblock)
+	st::historyUnblockBarButton)
 , _botStart(
 	this,
 	tr::lng_bot_start(tr::now, tr::upper),
-	st::historyComposeButton)
+	st::historyComposeBarButton)
 , _joinChannel(
 	this,
 	tr::lng_profile_join_channel(tr::now, tr::upper),
-	st::historyComposeButton)
+	st::historyComposeBarButton)
 , _muteUnmute(
 	this,
 	tr::lng_channel_mute(tr::now, tr::upper),
-	st::historyComposeButton)
-, _reportMessages(this, QString(), st::historyComposeButton)
+	st::historyComposeBarButton)
+, _reportMessages(this, QString(), st::historyComposeBarButton)
 , _attachToggle(this, st::historyAttach)
 , _tabbedSelectorToggle(this, st::historyAttachEmoji)
 , _botKeyboardShow(this, st::historyBotKeyboardShow)
@@ -3812,8 +3815,6 @@ void HistoryWidget::showHistory(
 				controller(),
 				_topBars.get(),
 				user);
-			setupBarBlur(_businessBotStatus->bar().backgroundWidget(),
-				st::historyContactStatusButton.bgColor);
 			_businessBotStatus->bar().heightValue(
 			) | rpl::on_next([=] {
 				updateControlsGeometry();
@@ -9232,6 +9233,10 @@ void HistoryWidget::updateControlsGeometry() {
 	}
 	_blurBackdrop = {};
 	_composeBlurBackdrop = {};
+	_topBars->invalidateBlurBackdrop();
+	if (_subsectionTabs) {
+		_subsectionTabs->invalidateBlurBackdrop();
+	}
 	const auto width = this->width();
 
 	_topBar->resizeToWidth(width);
@@ -9286,12 +9291,12 @@ void HistoryWidget::updateControlsGeometry() {
 	const auto contactStatusTop = paysStatusTop
 		+ (_paysStatus ? _paysStatus->bar().height() : 0);
 	if (_contactStatus) {
-		_contactStatus->bar().move(tabsLeftSkip, contactStatusTop);
+		_contactStatus->bar().move(0, contactStatusTop);
 	}
 	const auto businessBotTop = contactStatusTop
 		+ (_contactStatus ? _contactStatus->bar().height() : 0);
 	if (_businessBotStatus) {
-		_businessBotStatus->bar().move(tabsLeftSkip, businessBotTop);
+		_businessBotStatus->bar().move(0, businessBotTop);
 	}
 	const auto scrollAreaTop = _topBars->y()
 		+ businessBotTop
@@ -10729,9 +10734,6 @@ void HistoryWidget::setupTranslateBar() {
 		_topBars.get(),
 		controller(),
 		_history);
-	_translateBar->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area.translated(_topBars->pos()), 1.f);
-	});
 
 	controller()->adaptive().oneColumnValue(
 	) | rpl::on_next([=, raw = _translateBar.get()](bool one) {
@@ -10805,9 +10807,6 @@ void HistoryWidget::checkPinnedBarState() {
 		return controller()->isGifPausedAtLeastFor(
 			Window::GifPauseReason::Any);
 	}, controller()->gifPauseLevelChanged());
-	_pinnedBar->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area.translated(_topBars->pos()), 1.f);
-	});
 	auto pinnedRefreshed = Info::Profile::SharedMediaCountValue(
 		_peer,
 		MsgId(0), // topicRootId
@@ -11233,6 +11232,9 @@ void HistoryWidget::createSponsoredMessageBar() {
 		_topBars.get(),
 		object_ptr<Ui::RpWidget>(this));
 
+	HistoryView::TopBars::SetupBackground(
+		_sponsoredMessageBar.get(),
+		st::historyPinnedBg);
 	_sponsoredMessageBar->entity()->resizeToWidth(_scroll->width());
 	const auto maybeFullId = session().sponsoredMessages().fillTopBar(
 		_history,
@@ -11524,10 +11526,8 @@ void HistoryWidget::validateSubsectionTabs() {
 			this,
 			_history);
 	}
-	_subsectionTabs->setBackgroundSetup([weak = base::make_weak(this)](not_null<Ui::RpWidget*> widget) {
-		if (const auto that = weak.get()) {
-			that->setupBarBlur(widget, st::windowBg);
-		}
+	_subsectionTabs->setBlurBackdrop([this](QRect area) {
+		return renderBlurBackdrop(area, 1.f);
 	});
 	_subsectionTabs->removeRequests() | rpl::on_next([=] {
 		_subsectionTabsLifetime.destroy();
@@ -12560,13 +12560,20 @@ void HistoryWidget::updateField() {
 	rtlupdate(0, fieldAreaTop, width(), height() - fieldAreaTop);
 }
 
+Ui::FlatButton *HistoryWidget::visibleActionButton() const {
+	for (const auto button : std::initializer_list<Ui::FlatButton*>{
+		_muteUnmute.data(), _joinChannel.data(), _botStart.data(),
+		_unblock.data(), _reportMessages.data(),
+	}) {
+		if (!button->isHidden()) {
+			return button;
+		}
+	}
+	return nullptr;
+}
+
 QRect HistoryWidget::fieldBackgroundRect() const {
-	const auto action = !_muteUnmute->isHidden()
-		? _muteUnmute.data()
-		: !_joinChannel->isHidden()
-		? _joinChannel.data()
-		: nullptr;
-	if (action) {
+	if (const auto action = visibleActionButton()) {
 		return QRect(0, action->y(), width(), action->height());
 	}
 	auto backy = _field->y() - st::historySendPadding;
@@ -12935,11 +12942,7 @@ void HistoryWidget::setupBarBlur(
 		, Window::WallpaperBackdropOptionChanges()
 #endif
 	) | rpl::on_next([=] {
-		const auto enabled = HistoryView::BlurEffectsEnabled(this)
-#ifdef Q_OS_WIN
-			|| Window::UseWallpaperBackdrop()
-#endif
-			;
+		const auto enabled = HistoryView::BarBackdropEnabled(this);
 		target->setProperty("chatBarBlurActive", enabled);
 		target->setAttribute(Qt::WA_OpaquePaintEvent, !enabled);
 		if (backdropEnabled) {
@@ -12960,8 +12963,9 @@ void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
 		}
 	}
 	_barBlurUpdates.fire({});
-	if (_translateBar) {
-		_translateBar->invalidateBlurBackdrop();
+	_topBars->invalidateBlurBackdrop();
+	if (_subsectionTabs) {
+		_subsectionTabs->invalidateBlurBackdrop(contentChanged);
 	}
 	if (contentChanged) {
 		_topBar->update();
@@ -12972,9 +12976,6 @@ void HistoryWidget::invalidateBlurBackdrop(bool contentChanged) {
 		return;
 	}
 	updateField();
-	if (_pinnedBar) {
-		_pinnedBar->invalidateBlurBackdrop();
-	}
 }
 
 HistoryView::BlurBackdrop HistoryWidget::blurBackdrop() {
@@ -13033,8 +13034,10 @@ void HistoryWidget::paintComposeBackground(Painter &p, QRect area) {
 	const auto strength = composeBlurStrength();
 	if (strength > 0.f
 		&& HistoryView::BlurEffectsEnabled(this)
-		&& (_grabbingField || _field->isVisible()
-			|| _muteUnmute->isVisible() || _joinChannel->isVisible())
+		&& (_grabbingField
+			|| _field->isVisible()
+			|| _richDraftPreview->isVisible()
+			|| visibleActionButton())
 		&& !isRecording()) {
 		if (_composeBlurBackdrop.image.isNull()) {
 			_composeBlurBackdrop = renderBlurBackdrop(area, strength);
@@ -13168,10 +13171,19 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 	}
 	Painter p(this);
 	if (_list) {
+		const auto action = visibleActionButton();
 		const auto restrictionHidden = fieldOrDisabledShown()
 			|| _grabbingField
 			|| isRecording();
-		if (restrictionHidden
+		if (action && !_grabbingField) {
+			if (paintsCompose) {
+				if (HistoryView::BarBackdropEnabled(this) && !isSearching()) {
+					paintComposeBackground(p, composeArea);
+				} else {
+					p.fillRect(composeArea, st::historyComposeButtonBg);
+				}
+			}
+		} else if (restrictionHidden
 			|| (replyTo() && !isBotStart())
 			|| readyToForward()
 			|| _kbShown
@@ -13181,19 +13193,14 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 					drawField(p, clip, !_grabbingFieldContent);
 				}
 			}
-		}
-		else if (paintsCompose
-			&& (_field->isVisible() || _muteUnmute->isVisible() || _joinChannel->isVisible())
+		} else if (paintsCompose
+			&& _field->isVisible()
 			&& !isSearching()
 			&& (!_composeBlurSurface || _composeBlurSurface->rpWidget()->isHidden())
-			&& (HistoryView::BlurEffectsEnabled(this)
-#ifdef Q_OS_WIN
-				|| Window::UseWallpaperBackdrop()
-#endif // Q_OS_WIN
-				)) {
+			&& HistoryView::BarBackdropEnabled(this)) {
 			paintComposeBackground(p, composeArea);
 		}
-		if (_sendAs && !_sendAs->isHidden()
+		if (!action && _sendAs && !_sendAs->isHidden()
 			&& (!_canSendMessages || isMuteUnmute())) {
 			p.fillRect(
 				_botStart->geometry(),

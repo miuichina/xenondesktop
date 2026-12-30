@@ -15,9 +15,14 @@ class Painter;
 
 namespace Ui {
 class ChatTheme;
+class ElasticScroll;
 } // namespace Ui
 
 namespace HistoryView {
+
+class ComposeControls;
+class ListWidget;
+class TopBarWidget;
 
 // QRhiWidget leaves transparent holes in the backing store. On Windows and
 // Linux they may outlive the composited textures after a full-window grab.
@@ -34,6 +39,7 @@ inline constexpr auto kOptionChatWallpaperBlur = "xenon-chat-wallpaper-blur";
 [[nodiscard]] bool IsBlurSnapshotActive();
 [[nodiscard]] bool IsChatWallpaperHiddenInSnapshot();
 [[nodiscard]] bool BlurEffectsEnabled(QWidget *widget);
+[[nodiscard]] bool BarBackdropEnabled(QWidget *widget);
 
 enum class BlurSnapshotMode {
 	Animation,
@@ -234,6 +240,49 @@ private:
 	bool _failed = false;
 	bool _surfacePending = false;
 	rpl::lifetime _lifetime;
+
+};
+
+class ListBarBlur final {
+public:
+	void setup(
+		not_null<Ui::RpWidget*> section,
+		not_null<Ui::ElasticScroll*> scroll,
+		not_null<ListWidget*> list,
+		not_null<TopBarWidget*> top,
+		ComposeControls *compose,
+		Fn<void(bool)> invalidatePanels = nullptr);
+	[[nodiscard]] BlurBackdrop render(QRect area, float strength = 1.f);
+	[[nodiscard]] float bottomStrength() const;
+	void paintBottom(Painter &p, QRect area, style::color color);
+	void invalidate(bool contentChanged = true);
+
+private:
+	Ui::RpWidget *_section = nullptr;
+	Ui::ElasticScroll *_scroll = nullptr;
+	ListWidget *_list = nullptr;
+	Fn<void(bool)> _invalidatePanels;
+	BlurBackdrop _header;
+	std::array<BlurBackdropCache, 3> _cache;
+	rpl::lifetime _lifetime;
+
+};
+
+class TopBars final : public Ui::RpWidget {
+public:
+	TopBars(
+		not_null<Ui::RpWidget*> parent,
+		not_null<Ui::RpWidget*> section,
+		Fn<BlurBackdrop(QRect)> backdrop);
+
+	static void SetupBackground(
+		not_null<Ui::RpWidget*> wrap,
+		style::color color);
+	void invalidateBlurBackdrop();
+
+private:
+	Ui::RpWidget _background;
+	std::unique_ptr<BlurBackground> _blur;
 
 };
 

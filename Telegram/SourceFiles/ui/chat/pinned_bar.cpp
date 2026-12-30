@@ -40,11 +40,7 @@ PinnedBar::PinnedBar(
 		return (shown == _shadow->isHidden());
 	}));
 
-	_wrap.entity()->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		Painter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
-	}, lifetime());
-	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
+	HistoryView::TopBars::SetupBackground(&_wrap, st::historyPinnedBg);
 
 	if (customEmojiPausedChanges) {
 		std::move(
@@ -57,20 +53,6 @@ PinnedBar::PinnedBar(
 
 PinnedBar::~PinnedBar() {
 	_right.button.destroy();
-}
-
-void PinnedBar::setBlurBackdrop(Fn<HistoryView::BlurBackdrop(QRect)> backdrop) {
-	_wrap.setAttribute(Qt::WA_OpaquePaintEvent, false);
-	_blur = std::make_unique<HistoryView::BlurBackground>(
-		_wrap.entity(),
-		[=] { return backdrop(_wrap.geometry()); },
-		[] { return st::historyPinnedBg->c; });
-}
-
-void PinnedBar::invalidateBlurBackdrop() {
-	if (_blur) {
-		_blur->invalidate();
-	}
 }
 
 void PinnedBar::setContent(rpl::producer<Ui::MessageBarContent> content) {

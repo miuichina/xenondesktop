@@ -5,12 +5,10 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
-#include "ui/painter.h"
 #include "history/view/history_view_contact_status.h"
 
-#ifdef Q_OS_WIN
-#include "platform/win/main_window_win.h"
-#endif // Q_OS_WIN
+#include "history/view/history_view_top_bar_blur.h"
+#include "ui/painter.h"
 
 #include "api/api_blocked_peers.h"
 #include "apiwrap.h"
@@ -158,7 +156,6 @@ void FinalizeSetBotPhotoFirstOpenState(not_null<PeerData*> peer) {
 	raw->paintRequest(
 	) | rpl::on_next([=, &icon] {
 		auto p = QPainter(raw);
-		p.fillRect(raw->rect(), st::historyContactStatusButton.bgColor);
 		raw->paintRipple(p, 0, 0);
 		icon.paintInCenter(p, raw->rect());
 	}, raw->lifetime());
@@ -223,9 +220,6 @@ protected:
 
 	void onStateChanged(State was, StateChangeSource source) override;
 
-private:
-	const style::FlatButton &_st;
-
 };
 
 class ContactStatus::Bar final : public Ui::RpWidget {
@@ -289,8 +283,7 @@ private:
 ContactStatus::BgButton::BgButton(
 	QWidget *parent,
 	const style::FlatButton &st)
-: RippleButton(parent, st.ripple)
-, _st(st) {
+: RippleButton(parent, st.ripple) {
 }
 
 void ContactStatus::BgButton::onStateChanged(
@@ -300,10 +293,8 @@ void ContactStatus::BgButton::onStateChanged(
 	update();
 }
 
-void ContactStatus::BgButton::paintEvent(QPaintEvent *e) {
+void ContactStatus::BgButton::paintEvent(QPaintEvent *) {
 	QPainter p(this);
-
-	p.fillRect(e->rect(), isOver() ? _st.overBgColor : _st.bgColor);
 	paintRipple(p, 0, 0);
 }
 
@@ -385,14 +376,8 @@ ContactStatus::Bar::Bar(
 			hideAddTooltip();
 		}
 	}, _add->lifetime());
-	_emojiStatusInfo->paintRequest(
-	) | rpl::on_next([=, raw = _emojiStatusInfo.data()](QRect clip) {
+	_emojiStatusInfo->paintRequest() | rpl::on_next([this] {
 		_emojiStatusRepaintScheduled = false;
-		Painter(raw).fillRect(clip, st::historyComposeButtonBg);
-	}, lifetime());
-	_explanationInfo->paintRequest(
-	) | rpl::on_next([raw = _explanationInfo.data()](QRect clip) {
-		Painter(raw).fillRect(clip, st::historyComposeButtonBg);
 	}, lifetime());
 }
 
@@ -773,6 +758,7 @@ SlidingBar::SlidingBar(
 }
 
 void SlidingBar::setup(not_null<Ui::RpWidget*> parent) {
+	TopBars::SetupBackground(&_wrapped, st::historyComposeButtonBg);
 	parent->widthValue(
 	) | rpl::on_next([=](int width) {
 		_wrapped.resizeToWidth(width);
@@ -1274,7 +1260,6 @@ public:
 	[[nodiscard]] rpl::producer<> manageClicks() const;
 
 private:
-	void paintEvent(QPaintEvent *e) override;
 	int resizeGetHeight(int newWidth) override;
 
 	void showMenu();
@@ -1388,19 +1373,6 @@ void BusinessBotStatus::Bar::showMenu() {
 	_menu->popup(mapToGlobal(QPoint(
 		width() + st::topBarMenuPosition.x(),
 		st::topBarMenuPosition.y())));
-}
-
-void BusinessBotStatus::Bar::paintEvent(QPaintEvent *e) {
-	auto p = QPainter(this);
-#ifdef Q_OS_WIN
-	if (Platform::MicaBackdropActive(this)
-		&& property("chatBarBlurActive").toBool()) {
-		p.setCompositionMode(QPainter::CompositionMode_Source);
-		p.fillRect(e->rect(), Qt::transparent);
-		return;
-	}
-#endif // Q_OS_WIN
-	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
 }
 
 int BusinessBotStatus::Bar::resizeGetHeight(int newWidth) {
@@ -1562,7 +1534,6 @@ public:
 	[[nodiscard]] rpl::producer<> removeClicks() const;
 
 private:
-	void paintEvent(QPaintEvent *e) override;
 	int resizeGetHeight(int newWidth) override;
 
 	not_null<PeerData*> _peer;
@@ -1593,11 +1564,6 @@ void PaysStatus::Bar::showState(State state) {
 
 rpl::producer<> PaysStatus::Bar::removeClicks() const {
 	return _remove->clicks() | rpl::to_empty;
-}
-
-void PaysStatus::Bar::paintEvent(QPaintEvent *e) {
-	QPainter p(this);
-	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
 }
 
 int PaysStatus::Bar::resizeGetHeight(int newWidth) {

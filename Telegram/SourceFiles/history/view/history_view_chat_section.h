@@ -348,10 +348,6 @@ private:
 	void sublistDestroyed();
 	void unreadCountUpdated();
 	void updateInnerVisibleArea();
-	[[nodiscard]] BlurBackdrop renderBlurBackdrop(
-		QRect area,
-		float strength = 0.f);
-	void invalidateBlurBackdrop(bool contentChanged = true);
 	void updateControlsGeometry();
 	void positionSlidingPanels();
 	[[nodiscard]] int bottomPanelOffset() const;
@@ -601,8 +597,6 @@ private:
 	std::shared_ptr<Ui::ChatTheme> _theme;
 	QPointer<ListWidget> _inner;
 	object_ptr<TopBarWidget> _topBar;
-	BlurBackdrop _blurBackdrop;
-	std::array<HistoryView::BlurBackdropCache, 2> _blurContentCache;
 	object_ptr<Ui::PlainShadow> _topBarShadow;
 	base::unique_qptr<Ui::PlainShadow> _bottomShadow;
 	object_ptr<Ui::InnerDropdown> _membersDropdown = { nullptr };
@@ -632,6 +626,7 @@ private:
 	bool _synteticScrollEvent = false;
 
 	std::unique_ptr<Ui::ElasticScroll> _scroll;
+	ListBarBlur _barBlur;
 	std::unique_ptr<PullToNextChannel> _pullToNext;
 	base::unique_qptr<Ui::ScrollArea> _kbScroll;
 	BotKeyboard *_keyboard = nullptr;

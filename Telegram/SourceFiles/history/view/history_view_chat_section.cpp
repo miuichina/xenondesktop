@@ -13,7 +13,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_blocked.h"
 #include "history/view/history_view_message_shot.h"
 #include "history/view/history_view_top_bar_blur.h"
-#include "base/options.h"
 
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
@@ -155,10 +154,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QPainter>
 #include <limits>
 #include <QtCore/QMimeData>
-
-#ifdef Q_OS_WIN
-#include "platform/win/main_window_win.h"
-#endif
 
 namespace HistoryView {
 
@@ -499,9 +494,7 @@ ChatWidget::ChatWidget(
 	controller->chatStyle()->paletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->updateBars();
-		for (auto &cache : _blurContentCache) {
-			cache.invalidate();
-		}
+		_barBlur.invalidate();
 	}, _scroll->lifetime());
 
 	rpl::combine(
@@ -599,67 +592,32 @@ ChatWidget::ChatWidget(
 		static_cast<ListDelegate*>(this)));
 	_inner->messageReveal().setup(this, [this](bool changed) {
 		if (BlurEffectsEnabled(this)) {
-			invalidateBlurBackdrop(changed);
+			_barBlur.invalidate(changed);
 		}
 	});
 	_bottom->setChannelBarVisit(_inner.data());
 	_inner->lower();
-	_topBar->setBlurBackdrop([=] {
-		if (_blurBackdrop.image.isNull()) {
-			_blurBackdrop = renderBlurBackdrop(_topBar->geometry(), 1.f);
-		}
-		return _blurBackdrop;
-	});
-	const auto bottomBlurStrength = [=] {
-		const auto distance = std::max(0, _scroll->scrollTopMax() - _scroll->scrollTop());
-		const auto progress = std::clamp(
-			distance / float64(std::max(st::topBarHeight, 1)), 0., 1.);
-		return float(progress * progress * (3. - 2. * progress));
-	};
-	_composeControls->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area, bottomBlurStrength());
-	}, bottomBlurStrength);
-	_bottom->setBlurBackdrop([=](QRect area) {
-		return renderBlurBackdrop(area, bottomBlurStrength());
-	}, bottomBlurStrength);
-	_inner->heightValue() | rpl::on_next([=] {
-		invalidateBlurBackdrop();
-	}, lifetime());
-	rpl::merge(
-#ifdef Q_OS_WIN
-		Platform::WallpaperBackdropChanges(),
-#endif
-		base::options::lookup<bool>(kOptionBlurEffects).changes(),
-		base::options::lookup<int>(kOptionBlurIntensity).changes(),
-		base::options::lookup<bool>(kOptionChatWallpaperBlur).changes()
-	) | rpl::on_next([=] {
-		_blurBackdrop = {};
-		invalidateBlurBackdrop();
-	}, lifetime());
-	session().data().viewRepaintRequest(
-	) | rpl::filter([=](Data::RequestViewRepaint request) {
-		return BlurEffectsEnabled(this)
-			&& (request.view->delegate().get() == _inner.data());
-	}) | rpl::on_next([=](Data::RequestViewRepaint request) {
-		const auto itemTop = _inner->itemTop(request.view);
-		const auto dirty = request.rect.isNull()
-			? QRect(0, itemTop, width(), request.view->height())
-			: request.rect.translated(0, itemTop);
-		for (auto &cache : _blurContentCache) {
-			cache.markDirty(dirty);
-		}
-		const auto padding = 2 * st::topBarBlurRadius;
-		const auto bottom = _scroll->y() + _scroll->height();
-		const auto local = dirty.translated(0, _scroll->y() - _scroll->scrollTop());
-		if (local.intersects(QRect(0, 0, width(), _scroll->y() + padding))
-			|| local.intersects(QRect(0, bottom - padding, width(),
-				height() - bottom + padding))) {
-			invalidateBlurBackdrop(false);
-		}
-	}, lifetime());
-	session().downloaderTaskFinished() | rpl::on_next([=] {
-		invalidateBlurBackdrop();
-	}, lifetime());
+	_barBlur.setup(
+		this,
+		_scroll.get(),
+		_inner.data(),
+		_topBar.data(),
+		_composeControls.get(),
+		[this](bool contentChanged) {
+			if (_subsectionTabs) {
+				_subsectionTabs->invalidateBlurBackdrop(contentChanged);
+			}
+			_bottom->invalidateBlurBackdrop();
+			if (_topControls) {
+				_topControls->invalidateBlurBackdrop();
+			}
+			if (const auto bar = suggestOptionsBarRect(); !bar.isEmpty()) {
+				update(bar);
+			}
+		});
+	_bottom->setBlurBackdrop([this](QRect area) {
+		return _barBlur.render(area, _barBlur.bottomStrength());
+	}, [this] { return _barBlur.bottomStrength(); });
 
 	if (mode() == Mode::History && !_topic) {
 		BotThreadButton::TrackLastTopic(
@@ -702,7 +660,7 @@ ChatWidget::ChatWidget(
 			.preparePinnedClickContext = [=](FullMsgId itemId) {
 				return _inner->prepareClickHandlerContext(itemId);
 			},
-			.blurBackdrop = [=](QRect area) { return renderBlurBackdrop(area, 1.f); },
+			.blurBackdrop = [=](QRect area) { return _barBlur.render(area); },
 		});
 	_scroll->move(0, _topBar->height());
 	_scroll->show();
@@ -723,9 +681,6 @@ ChatWidget::ChatWidget(
 	_scroll->scrolls(
 	) | rpl::on_next([=] {
 		onScroll();
-		if (BlurEffectsEnabled(this)) {
-			invalidateBlurBackdrop(false);
-		}
 	}, lifetime());
 	setupSendingLanding();
 	if (session().supportMode() && mode() == Mode::History && !_topic) {
@@ -3517,6 +3472,9 @@ void ChatWidget::validateSubsectionTabs() {
 			this,
 			thread);
 	}
+	_subsectionTabs->setBlurBackdrop([this](QRect area) {
+		return _barBlur.render(area);
+	});
 	_subsectionTabs->removeRequests() | rpl::on_next([=] {
 		_subsectionTabsLifetime.destroy();
 		_subsectionTabs = nullptr;
@@ -5322,7 +5280,7 @@ void ChatWidget::animateChatOpening(ChatSnapshot previous) {
 			grabForChatSwitch(ChatCapture::Incoming),
 			_theme.get(),
 			_composeControls->fieldForMention(),
-			[this](QRect area) { return renderBlurBackdrop(area, 1.f); });
+			[this](QRect area) { return _barBlur.render(area); });
 	} else {
 		_opening.open([this] { positionSlidingPanels(); });
 	}
@@ -5361,12 +5319,12 @@ void ChatWidget::positionSlidingPanels() {
 		update(0, bottom, width(), height() - bottom);
 	}
 	if (!_opening.animating()) {
-		invalidateBlurBackdrop(false);
+		_barBlur.invalidate(false);
 	}
 }
 
 void ChatWidget::updateControlsGeometry() {
-	invalidateBlurBackdrop();
+	_barBlur.invalidate();
 	const auto contentWidth = width();
 
 	const auto wasAtBottom = !_scroll->isHidden()
@@ -5510,51 +5468,6 @@ bool ChatWidget::contentOverlapped(const QRect &globalRect) {
 	return _composeControls->overlaps(globalRect);
 }
 
-BlurBackdrop ChatWidget::renderBlurBackdrop(QRect area, float strength) {
-	if (!_inner || _scroll->isHidden() || area.isEmpty()) {
-		return {};
-	}
-	const auto origin = QPoint(
-		_scroll->x(),
-		_scroll->y() - _scroll->scrollTop());
-	const auto index = (area.center().y() < height() / 2) ? 0 : 1;
-	return _blurContentCache[index].render(
-		this,
-		area,
-		origin,
-		strength,
-		_theme.get(),
-		[&](Painter &p, QRect clip) {
-#ifdef Q_OS_WIN
-			const auto scope = Platform::WallpaperPaintScope(
-				_inner, true, p.worldTransform());
-#endif
-			_inner->paintBackdrop(p, clip);
-		}, _inner->messageReveal().animating());
-}
-
-void ChatWidget::invalidateBlurBackdrop(bool contentChanged) {
-	if (contentChanged) {
-		for (auto &cache : _blurContentCache) {
-			cache.invalidate();
-		}
-	}
-	if (!BlurEffectsEnabled(this)) {
-		return;
-	}
-	_blurBackdrop = {};
-	if (contentChanged) {
-		_topBar->update();
-	} else {
-		_topBar->invalidateBlurBackdrop();
-	}
-	_composeControls->invalidateBlurBackdrop();
-	_bottom->invalidateBlurBackdrop();
-	if (_topControls) {
-		_topControls->invalidateBlurBackdrop();
-	}
-}
-
 QRect ChatWidget::suggestOptionsBarRect() const {
 	if (!_suggestOptions || _bottom->isButtonActive()) {
 		return QRect();
@@ -5580,9 +5493,9 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 	paintChatBackground(this, _theme.get(), bg);
 
 	const auto bar = suggestOptionsBarRect();
-	if (!bar.isEmpty()) {
-		auto p = QPainter(this);
-		p.fillRect(myrtlrect(bar), st::historyReplyBg);
+	if (!bar.isEmpty() && e->rect().intersects(bar)) {
+		auto p = Painter(this);
+		_barBlur.paintBottom(p, myrtlrect(bar), st::historyReplyBg);
 		_suggestOptions->paintBar(p, bar.x(), bar.y(), width());
 	}
 }

@@ -1157,6 +1157,12 @@ historyUnblock: FlatButton(historyComposeButton) {
 	color: attentionButtonFg;
 	overColor: attentionButtonFgOver;
 }
+historyComposeBarButton: FlatButton(historyComposeButton) {
+	bgColor: transparent;
+}
+historyUnblockBarButton: FlatButton(historyUnblock) {
+	bgColor: transparent;
+}
 historyChannelBarFg: historyComposeAreaFg;
 historyChannelBarAddIcon: icon {{ "settings/add", windowActiveTextFg }};
 historyChannelBarAddSkip: 1px;
@@ -1172,7 +1178,8 @@ historyChannelBarNewsRemoveToastIcon: icon {{ "menu/news_remove-24x24", toastFg 
 historyContactStatusButton: FlatButton(historyComposeButton) {
 	height: 49px;
 	textTop: 16px;
-	overBgColor: historyComposeButtonBg;
+	bgColor: transparent;
+	overBgColor: transparent;
 	ripple: RippleAnimation(defaultRippleAnimation) {
 		color: historyComposeButtonBgOver;
 	}

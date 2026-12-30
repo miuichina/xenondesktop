@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "dialogs/dialogs_main_list.h"
 #include "history/history.h"
+#include "history/view/history_view_top_bar_blur.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
@@ -112,6 +113,7 @@ SubsectionTabs::SubsectionTabs(
 }
 
 SubsectionTabs::~SubsectionTabs() {
+	_blur.reset();
 	delete base::take(_horizontal);
 	delete base::take(_vertical);
 	delete base::take(_bottom);
@@ -129,16 +131,33 @@ void SubsectionTabs::setup(not_null<Ui::RpWidget*> parent) {
 	}
 }
 
-void SubsectionTabs::setBackgroundSetup(Fn<void(not_null<Ui::RpWidget*>)> setup) {
-	_backgroundSetup = std::move(setup);
-	if (const auto widget = activeWidget()) {
-		_backgroundSetup(widget);
+void SubsectionTabs::setBlurBackdrop(Fn<BlurBackdrop(QRect)> backdrop) {
+	_backdrop = std::move(backdrop);
+	invalidateBlurBackdrop();
+}
+
+void SubsectionTabs::invalidateBlurBackdrop(bool contentChanged) {
+	if (_blur && (contentChanged || !_vertical)) {
+		_blur->invalidate();
 	}
+}
+
+void SubsectionTabs::setupBackground(not_null<Ui::RpWidget*> widget) {
+	_blur = std::make_unique<BlurBackground>(
+		widget,
+		[this, widget] {
+			return _backdrop ? _backdrop(widget->geometry()) : BlurBackdrop();
+		},
+		[] { return st::windowBg->c; });
+	widget->positionValue() | rpl::on_next([this] {
+		invalidateBlurBackdrop();
+	}, widget->lifetime());
 }
 
 void SubsectionTabs::setupHorizontal(
 		not_null<QWidget*> parent,
 		bool bottom) {
+	_blur.reset();
 	delete base::take(_vertical);
 	delete base::take(bottom ? _horizontal : _bottom);
 	auto &widgetRef = bottom ? _bottom : _horizontal;
@@ -208,7 +227,7 @@ void SubsectionTabs::setupHorizontal(
 	}, scroll->lifetime());
 
 	widget->paintRequest() | rpl::on_next([=](QRect clip) {
-		auto p = QPainter(widget);
+		auto p = Painter(widget);
 
 		const auto line = st::lineWidth;
 		p.fillRect(
@@ -228,15 +247,14 @@ void SubsectionTabs::setupHorizontal(
 		}
 	}, widget->lifetime());
 
-	if (_backgroundSetup) {
-		_backgroundSetup(widget);
-	}
+	setupBackground(widget);
 	_layoutRequests.fire({});
 
 	startFillingSlider(scroll, slider, false);
 }
 
 void SubsectionTabs::setupVertical(not_null<QWidget*> parent) {
+	_blur.reset();
 	delete base::take(_horizontal);
 	delete base::take(_bottom);
 	_vertical = Ui::CreateChild<Ui::RpWidget>(parent);
@@ -291,9 +309,7 @@ void SubsectionTabs::setupVertical(not_null<QWidget*> parent) {
 		Painter(_vertical).fillRect(clip, st::windowBg);
 	}, _vertical->lifetime());
 
-	if (_backgroundSetup) {
-		_backgroundSetup(_vertical);
-	}
+	setupBackground(_vertical);
 	_layoutRequests.fire({});
 
 	startFillingSlider(scroll, slider, true);
@@ -776,6 +792,7 @@ rpl::producer<> SubsectionTabs::removeRequests() const {
 void SubsectionTabs::extractToParent(not_null<Ui::RpWidget*> parent) {
 	Expects((_horizontal || _vertical || _bottom) && _shadow);
 
+	setBlurBackdrop(nullptr);
 	const auto widget = activeWidget();
 	widget->hide();
 	widget->setParent(parent);

@@ -262,6 +262,9 @@ Widget::Widget(
 , _addStory(
 	_searchControls,
 	object_ptr<Ui::IconButton>(this, st::dialogsAddStory))
+, _listBars(this, this, [this](QRect area) {
+	return HistoryView::BlurBackdrop(renderBlurBackdrop(area));
+})
 , _chatsFilterForTopBarSuggestion(controller->activeChatsFilterCurrent())
 , _scroll(this)
 , _scrollToTop(_scroll, st::dialogsToUp)
@@ -328,6 +331,7 @@ Widget::Widget(
 					return open;
 				}) | rpl::to_empty));
 	}
+	_listBars.raise();
 	_scrollToTop->raise();
 	_headerBlur = std::make_unique<HistoryView::BlurBackground>(
 		_searchControls.data(),
@@ -351,6 +355,8 @@ Widget::Widget(
 			_blurContentCache.end(),
 			[&](const auto &cache) { return cache.intersects(area); });
 		if (cached
+			|| (!_listBars.size().isEmpty() && dirty.intersects(
+				_listBars.geometry().adjusted(0, -padding, 0, padding)))
 			|| dirty.intersects(_searchControls->geometry().adjusted(0, -padding, 0, padding))
 			|| (_subsectionTopBar && dirty.intersects(
 				_subsectionTopBar->geometry().adjusted(0, -padding, 0, padding)))) {
@@ -1511,7 +1517,7 @@ void Widget::setupMoreChatsBar() {
 		}
 		const auto filters = &session().data().chatsFilters();
 		_moreChatsBar = std::make_unique<Ui::MoreChatsBar>(
-			this,
+			&_listBars,
 			filters->moreChatsContent(id));
 
 		trackScroll(_moreChatsBar->wrap());
@@ -2051,6 +2057,7 @@ void Widget::updateControlsVisibility(bool fast) {
 	}
 	_searchControls->setVisible(
 		!_openedFolder && !_openedForum && !_openedCommunity);
+	_listBars.show();
 	if (_moreChatsBar) {
 		_moreChatsBar->show();
 	}
@@ -2624,17 +2631,17 @@ void Widget::refreshTopBars() {
 
 		_forumReportBar = std::make_unique<HistoryView::ContactStatus>(
 			controller(),
-			this,
+			&_listBars,
 			peer,
 			true);
 		_forumRequestsBar = std::make_unique<Ui::RequestsBar>(
-			this,
+			&_listBars,
 			HistoryView::RequestsBarContentByPeer(
 				peer,
 				st::historyRequestsUserpics.size,
 				true));
 		_forumGroupCallBar = std::make_unique<Ui::GroupCallBar>(
-			this,
+			&_listBars,
 			HistoryView::GroupCallBarContentByPeer(
 				peer,
 				st::historyGroupCallUserpics.size,
@@ -3140,6 +3147,7 @@ void Widget::startSlideAnimation(
 	if (_subsectionTopBar) {
 		_subsectionTopBar->hide();
 	}
+	_listBars.hide();
 	if (_moreChatsBar) {
 		_moreChatsBar->hide();
 	}
@@ -5024,26 +5032,29 @@ void Widget::updateControlsGeometry() {
 		}
 		const auto moreChatsBarTop = frozenBarTop
 			+ (_frozenAccountBar ? _frozenAccountBar->height() : 0);
+		auto barsHeight = 0;
 		if (_moreChatsBar) {
-			_moreChatsBar->move(0, moreChatsBarTop);
+			_moreChatsBar->move(0, barsHeight);
+			barsHeight += _moreChatsBar->height();
 		}
-		const auto forumGroupCallTop = moreChatsBarTop
-			+ (_moreChatsBar ? _moreChatsBar->height() : 0);
 		if (_forumGroupCallBar) {
-			_forumGroupCallBar->move(0, forumGroupCallTop);
+			_forumGroupCallBar->move(0, barsHeight);
+			barsHeight += _forumGroupCallBar->height();
 		}
-		const auto forumRequestsTop = forumGroupCallTop
-			+ (_forumGroupCallBar ? _forumGroupCallBar->height() : 0);
 		if (_forumRequestsBar) {
-			_forumRequestsBar->move(0, forumRequestsTop);
+			_forumRequestsBar->move(0, barsHeight);
+			barsHeight += _forumRequestsBar->height();
 		}
-		const auto forumReportTop = forumRequestsTop
-			+ (_forumRequestsBar ? _forumRequestsBar->height() : 0);
 		if (_forumReportBar) {
-			_forumReportBar->bar().move(0, forumReportTop);
+			_forumReportBar->bar().move(0, barsHeight);
+			barsHeight += _forumReportBar->bar().height();
 		}
-		const auto chatFiltersTop = forumReportTop
-			+ (_forumReportBar ? _forumReportBar->bar().height() : 0);
+		_listBars.setGeometry(
+			0,
+			moreChatsBarTop,
+			barw,
+			barsHeight ? barsHeight + st::lineWidth : 0);
+		const auto chatFiltersTop = moreChatsBarTop + barsHeight;
 		if (_chatFilters) {
 			_chatFilters->move(0, chatFiltersTop);
 		}
@@ -5267,7 +5278,9 @@ QImage Widget::renderBlurBackdrop(QRect area, bool fullResolution) {
 	p.translate(origin);
 	p.setClipRect(clip);
 	auto &cache = _blurContentCache[
-		_subsectionTopBar && area == _subsectionTopBar->geometry() ? 1 : 0];
+		fullResolution ? 0
+		: (_subsectionTopBar && area == _subsectionTopBar->geometry()) ? 1
+		: 2];
 	const auto paintContent = [&](Painter &p, QRect cachedArea) {
 #ifdef Q_OS_WIN
 		const auto wallpaperScope = Platform::WallpaperPaintScope(
@@ -5295,6 +5308,7 @@ void Widget::invalidateBlurBackdrop(bool contentChanged) {
 	}
 	_headerBlurImage = QImage();
 	_headerBlur->invalidate();
+	_listBars.invalidateBlurBackdrop();
 	if (_subsectionTopBar) {
 		_subsectionTopBar->update();
 	}

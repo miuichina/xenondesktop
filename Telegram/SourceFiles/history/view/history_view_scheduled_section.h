@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_messages.h"
 #include "history/view/history_view_corner_buttons.h"
 #include "history/view/history_view_list_widget.h"
+#include "history/view/history_view_top_bar_blur.h"
 #include "window/section_memento.h"
 #include "window/section_widget.h"
 
@@ -306,6 +307,7 @@ private:
 	object_ptr<Ui::PlainShadow> _topBarShadow;
 	base::unique_qptr<Ui::PlainShadow> _bottomShadow;
 	std::unique_ptr<ComposeControls> _composeControls;
+	ListBarBlur _barBlur;
 	QPointer<SendFilesBox> _sendFilesBox;
 	bool _skipScrollEvent = false;
 

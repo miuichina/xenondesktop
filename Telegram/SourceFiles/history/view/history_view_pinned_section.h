@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_messages.h"
 #include "history/view/history_view_corner_buttons.h"
 #include "history/view/history_view_list_widget.h"
+#include "history/view/history_view_top_bar_blur.h"
 #include "window/section_memento.h"
 #include "window/section_widget.h"
 
@@ -203,11 +204,13 @@ private:
 	object_ptr<TopBarWidget> _topBar;
 	object_ptr<Ui::PlainShadow> _topBarShadow;
 
+	TopBars _translateBars;
 	std::unique_ptr<TranslateBar> _translateBar;
 	int _translateBarHeight = 0;
 
 	bool _skipScrollEvent = false;
 	std::unique_ptr<Ui::ElasticScroll> _scroll;
+	ListBarBlur _barBlur;
 	std::unique_ptr<Ui::FlatButton> _clearButton;
 	std::unique_ptr<ComposeSearch> _composeSearch;
 

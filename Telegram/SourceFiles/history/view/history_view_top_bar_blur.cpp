@@ -1,8 +1,14 @@
 #include "history/view/history_view_top_bar_blur.h"
+#include "history/view/controls/history_view_compose_controls.h"
 #include "history/view/history_view_blur_kernel.h"
+#include "history/view/history_view_element.h"
+#include "history/view/history_view_list_widget.h"
 #include "history/view/history_view_top_bar_widget.h"
 
 #include "base/options.h"
+#include "data/data_session.h"
+#include "main/main_session.h"
+#include "ui/widgets/elastic_scroll.h"
 #include "window/main_window.h"
 #include "window/section_widget.h"
 #include "ui/chat/chat_theme.h"
@@ -19,6 +25,8 @@
 #include "ui/rhi/rhi_renderer.h"
 #include "ui/rhi/rhi_shader.h"
 #include "styles/style_chat.h"
+#include "styles/style_chat_helpers.h"
+#include "styles/style_info.h"
 
 #ifdef Q_OS_WIN
 #include "platform/win/main_window_win.h"
@@ -449,6 +457,14 @@ bool BlurEffectsEnabled([[maybe_unused]] QWidget *widget) {
 	return base::options::value<bool>(kOptionBlurEffects);
 }
 
+bool BarBackdropEnabled(QWidget *widget) {
+#ifdef Q_OS_WIN
+	return BlurEffectsEnabled(widget) || Window::UseWallpaperBackdrop();
+#else
+	return BlurEffectsEnabled(widget);
+#endif // Q_OS_WIN
+}
+
 QPixmap GrabBlurSnapshot(not_null<QWidget*> source, QRect rect) {
 	const auto snapshot = BlurSnapshot(source);
 	return Ui::GrabWidget(source, rect);
@@ -504,6 +520,7 @@ BlurBackdrop BlurBackdropCache::render(
 		std::max(int(std::ceil(clip.width() * scale)), 1),
 		std::max(int(std::ceil(clip.height() * scale)), 1));
 	const auto local = clip.translated(-origin);
+	const auto wallpaperOnly = (local.right() < 0);
 	const auto wallpaper = IncludeChatWallpaperInBlur();
 	const auto fixed = Ui::BackgroundUsesDeviceCoordinates
 		&& Ui::BackgroundUsesDeviceCoordinates(widget);
@@ -515,7 +532,8 @@ BlurBackdrop BlurBackdropCache::render(
 #endif // Q_OS_WIN
 		: theme->background().colorForFill;
 	const auto pixels = BlurRadius(size.height(), area.height());
-	auto radius = (!kUseBlurSurfaces && !fixed && strength == 1.f && pixels >= 1.)
+	auto radius = (!wallpaperOnly && !kUseBlurSurfaces && !fixed
+		&& strength == 1.f && pixels >= 1.)
 		? int(base::SafeRound(pixels))
 		: 0;
 	auto result = BlurBackdrop();
@@ -567,6 +585,10 @@ BlurBackdrop BlurBackdropCache::render(
 		p.fillRect(clip, st::windowBg);
 	} else if (result.wallpaper.isNull()) {
 		Window::SectionWidget::PaintBackground(p, theme, widget->size(), clip, true);
+	}
+	if (wallpaperOnly) {
+		p.end();
+		return std::move(image);
 	}
 	p.translate(origin);
 	p.setClipRect(local);
@@ -1331,6 +1353,218 @@ void BlurBackground::createSurface() {
 		widget->setFocusPolicy(Qt::NoFocus);
 		widget->setAttribute(Qt::WA_OpaquePaintEvent, false);
 		widget->lower();
+	}
+}
+
+void ListBarBlur::setup(
+		not_null<Ui::RpWidget*> section,
+		not_null<Ui::ElasticScroll*> scroll,
+		not_null<ListWidget*> list,
+		not_null<TopBarWidget*> top,
+		ComposeControls *compose,
+		Fn<void(bool)> invalidatePanels) {
+	Expects(!_section);
+	_section = section;
+	_scroll = scroll;
+	_list = list;
+	_invalidatePanels = [=](bool contentChanged) {
+		if (contentChanged) {
+			top->update();
+		} else {
+			top->invalidateBlurBackdrop();
+		}
+		if (compose) {
+			compose->invalidateBlurBackdrop();
+		}
+		if (invalidatePanels) {
+			invalidatePanels(contentChanged);
+		}
+	};
+	top->setBlurBackdrop([this, top] {
+		if (_header.image.isNull()) {
+			_header = render(top->geometry());
+		}
+		return _header;
+	});
+	if (compose) {
+		compose->setBlurBackdrop([this](QRect area) {
+			return render(area, bottomStrength());
+		}, [this] { return bottomStrength(); });
+	}
+	scroll->scrolls() | rpl::on_next([this] {
+		invalidate(false);
+	}, _lifetime);
+	rpl::merge(
+		list->heightValue() | rpl::to_empty,
+		scroll->geometryValue() | rpl::to_empty,
+		list->session().downloaderTaskFinished()
+	) | rpl::on_next([this] {
+		invalidate();
+	}, _lifetime);
+	rpl::merge(
+#ifdef Q_OS_WIN
+		Platform::WallpaperBackdropChanges(),
+#endif
+		base::options::lookup<bool>(kOptionBlurEffects).changes(),
+		base::options::lookup<int>(kOptionBlurIntensity).changes(),
+		base::options::lookup<bool>(kOptionChatWallpaperBlur).changes()
+	) | rpl::on_next([this] {
+		invalidate();
+		if (!BlurEffectsEnabled(_section)) {
+			_invalidatePanels(true);
+		}
+	}, _lifetime);
+	list->session().data().viewRepaintRequest(
+	) | rpl::filter([this](Data::RequestViewRepaint request) {
+		return BlurEffectsEnabled(_section)
+			&& (request.view->delegate().get() == _list);
+	}) | rpl::on_next([this](Data::RequestViewRepaint request) {
+		const auto itemTop = _list->itemTop(request.view);
+		const auto dirty = request.rect.isNull()
+			? QRect(0, itemTop, _list->width(), request.view->height())
+			: request.rect.translated(0, itemTop);
+		for (auto &cache : _cache) {
+			cache.markDirty(dirty);
+		}
+		const auto padding = 2 * st::topBarBlurRadius;
+		const auto bottom = _scroll->y() + _scroll->height();
+		const auto local = dirty.translated(
+			_scroll->x(),
+			_scroll->y() - _scroll->scrollTop());
+		if (local.intersects(QRect(
+				0, 0, _section->width(), _scroll->y() + padding))
+			|| local.intersects(QRect(
+				0, bottom - padding, _section->width(),
+				_section->height() - bottom + padding))) {
+			invalidate(false);
+		}
+	}, _lifetime);
+}
+
+float ListBarBlur::bottomStrength() const {
+	const auto distance = std::max(0, _scroll->scrollTopMax() - _scroll->scrollTop());
+	const auto progress = std::clamp(
+		distance / float64(std::max(st::topBarHeight, 1)), 0., 1.);
+	return float(progress * progress * (3. - 2. * progress));
+}
+
+BlurBackdrop ListBarBlur::render(QRect area, float strength) {
+	if (!_list || _scroll->isHidden() || area.isEmpty()) {
+		return {};
+	}
+	const auto origin = QPoint(
+		_scroll->x(),
+		_scroll->y() - _scroll->scrollTop());
+	const auto index = (area.width() != _section->width()) ? 2
+		: (area.center().y() < _section->height() / 2) ? 0
+		: 1;
+	return _cache[index].render(
+		_section,
+		area,
+		origin,
+		strength,
+		_list->delegate()->listChatTheme(),
+		[&](Painter &p, QRect clip) {
+#ifdef Q_OS_WIN
+			const auto scope = Platform::WallpaperPaintScope(
+				_list, true, p.worldTransform());
+#endif
+			_list->paintBackdrop(p, clip);
+		}, _list->messageReveal().animating());
+}
+
+void ListBarBlur::paintBottom(Painter &p, QRect area, style::color color) {
+	p.fillRect(area, color);
+	if (_section && BlurEffectsEnabled(_section)) {
+		const auto strength = bottomStrength();
+		if (strength > 0.f) {
+			PaintBlurBackdrop(
+				p,
+				area,
+				render(area, strength),
+				color->c,
+				-1.f,
+				strength);
+		}
+	}
+}
+
+void ListBarBlur::invalidate(bool contentChanged) {
+	if (contentChanged) {
+		for (auto &cache : _cache) {
+			cache.invalidate();
+		}
+	}
+	_header = {};
+	if (_section && BlurEffectsEnabled(_section)) {
+		_invalidatePanels(contentChanged);
+	}
+}
+
+TopBars::TopBars(
+	not_null<Ui::RpWidget*> parent,
+	not_null<Ui::RpWidget*> section,
+	Fn<BlurBackdrop(QRect)> backdrop)
+: RpWidget(parent)
+, _background(this) {
+	_background.hide();
+	if (!backdrop) {
+		return;
+	}
+	_background.setAttribute(Qt::WA_TransparentForMouseEvents);
+	_background.setFocusPolicy(Qt::NoFocus);
+	_background.paintRequest() | rpl::on_next([this](QRect clip) {
+		Painter(&_background).fillRect(clip, st::historyPinnedBg);
+	}, lifetime());
+	_blur = std::make_unique<BlurBackground>(
+		&_background,
+		[this, section, backdrop = std::move(backdrop)] {
+			return backdrop(QRect(
+				_background.mapTo(section, QPoint()),
+				_background.size()));
+		},
+		[] { return st::historyPinnedBg->c; });
+	geometryValue() | rpl::on_next([this](QRect geometry) {
+		_background.resize(
+			geometry.width(),
+			std::max(0, geometry.height() - st::lineWidth));
+		invalidateBlurBackdrop();
+	}, lifetime());
+	if (parent != section) {
+		parent->positionValue() | rpl::on_next([this] {
+			invalidateBlurBackdrop();
+		}, lifetime());
+	}
+	rpl::merge(
+		rpl::single(rpl::empty_value()),
+		base::options::lookup<bool>(kOptionBlurEffects).changes(),
+		style::PaletteChanged()
+#ifdef Q_OS_WIN
+		, Platform::WallpaperBackdropChanges()
+#endif // Q_OS_WIN
+	) | rpl::on_next([this] {
+		const auto enabled = BarBackdropEnabled(this);
+		_background.setVisible(enabled);
+		_background.lower();
+		invalidateBlurBackdrop();
+		update();
+	}, lifetime());
+}
+
+void TopBars::SetupBackground(
+		not_null<Ui::RpWidget*> wrap,
+		style::color color) {
+	const auto bars = dynamic_cast<TopBars*>(wrap->parentWidget());
+	wrap->paintRequest() | rpl::on_next([=](QRect clip) {
+		if (!bars || bars->_background.isHidden()) {
+			Painter(wrap).fillRect(clip, color);
+		}
+	}, wrap->lifetime());
+}
+
+void TopBars::invalidateBlurBackdrop() {
+	if (_blur && !_background.isHidden()) {
+		_blur->invalidate();
 	}
 }
 

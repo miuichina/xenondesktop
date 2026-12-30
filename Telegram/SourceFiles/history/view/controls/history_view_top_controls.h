@@ -46,6 +46,7 @@ class ContactStatus;
 class ListWidget;
 class PaysStatus;
 class PinnedTracker;
+class TopBars;
 class TopicReopenBar;
 class TranslateTracker;
 class TranslateBar;
@@ -139,10 +140,9 @@ private:
 	Fn<void()> _showAtStart;
 	Fn<void(Data::MessagePosition)> _showAtPosition;
 	Fn<ClickHandlerContext(FullMsgId)> _preparePinnedClickContext;
-	Fn<BlurBackdrop(QRect)> _blurBackdrop;
 
 	const std::unique_ptr<Ui::RpWidget> _wrap;
-	const std::unique_ptr<Ui::RpWidget> _topBars;
+	const std::unique_ptr<TopBars> _topBars;
 	std::unique_ptr<Ui::GroupCallBar> _groupCallBar;
 	std::unique_ptr<Ui::RequestsBar> _requestsBar;
 	std::unique_ptr<TranslateBar> _translateBar;

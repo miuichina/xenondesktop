@@ -195,6 +195,7 @@ ScheduledWidget::ScheduledWidget(
 	controller->chatStyle()->paletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->updateBars();
+		_barBlur.invalidate();
 	}, _scroll->lifetime());
 
 	rpl::combine(
@@ -261,6 +262,12 @@ ScheduledWidget::ScheduledWidget(
 		&controller->session(),
 		static_cast<ListDelegate*>(this)));
 	_inner->lower();
+	_barBlur.setup(
+		this,
+		_scroll.data(),
+		_inner.data(),
+		_topBar.data(),
+		_composeControls.get());
 	_scroll->move(0, _topBar->height());
 	_scroll->show();
 	_scroll->setOverscrollBg(QColor(0, 0, 0, 0));

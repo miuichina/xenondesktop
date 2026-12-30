@@ -96,9 +96,11 @@ TopControls::TopControls(
 , _showAtStart(std::move(descriptor.showAtStart))
 , _showAtPosition(std::move(descriptor.showAtPosition))
 , _preparePinnedClickContext(std::move(descriptor.preparePinnedClickContext))
-, _blurBackdrop(std::move(descriptor.blurBackdrop))
 , _wrap(std::make_unique<Ui::RpWidget>(_parent))
-, _topBars(std::make_unique<Ui::RpWidget>(_wrap.get())) {
+, _topBars(std::make_unique<TopBars>(
+	_wrap.get(),
+	_parent,
+	std::move(descriptor.blurBackdrop))) {
 	_topBars->show();
 	_wrap->show();
 	setupTranslateBar();
@@ -371,15 +373,7 @@ rpl::producer<int> TopControls::heightValue() const {
 }
 
 void TopControls::invalidateBlurBackdrop() {
-	if (_translateBar) {
-		_translateBar->invalidateBlurBackdrop();
-	}
-	if (_pinnedBar) {
-		_pinnedBar->invalidateBlurBackdrop();
-	}
-	if (_repliesRootView) {
-		_repliesRootView->invalidateBlurBackdrop();
-	}
+	_topBars->invalidateBlurBackdrop();
 }
 
 int TopControls::heightToAppear() const {
@@ -410,11 +404,6 @@ void TopControls::setupRootView() {
 	_repliesRootView = std::make_unique<Ui::PinnedBar>(_topBars.get(), [=] {
 		return _controller->isGifPausedAtLeastFor(Window::GifPauseReason::Any);
 	}, _controller->gifPauseLevelChanged());
-	if (_blurBackdrop) {
-		_repliesRootView->setBlurBackdrop([=](QRect area) {
-			return _blurBackdrop(area.translated(_topBars->mapTo(_parent, QPoint())));
-		});
-	}
 	_repliesRootView->setContent(rpl::combine(
 		RootViewContent(
 			_history,
@@ -498,11 +487,6 @@ void TopControls::setupTranslateBar() {
 		_topBars.get(),
 		_controller,
 		_history);
-	if (_blurBackdrop) {
-		_translateBar->setBlurBackdrop([=](QRect area) {
-			return _blurBackdrop(area.translated(_topBars->mapTo(_parent, QPoint())));
-		});
-	}
 	_controller->adaptive().oneColumnValue(
 	) | rpl::on_next([=, raw = _translateBar.get()](bool one) {
 		raw->setShadowGeometryPostprocess([=](QRect geometry) {
@@ -745,6 +729,7 @@ void TopControls::createSponsoredMessageBar() {
 		_topBars.get(),
 		object_ptr<Ui::RpWidget>(_topBars.get()));
 
+	TopBars::SetupBackground(_sponsoredMessageBar.get(), st::historyPinnedBg);
 	_sponsoredMessageBar->entity()->resizeToWidth(_width);
 	const auto maybeFullId = _history->session().sponsoredMessages().fillTopBar(
 		_history,
@@ -886,11 +871,6 @@ void TopControls::checkPinnedBarState() {
 		return _controller->isGifPausedAtLeastFor(
 			Window::GifPauseReason::Any);
 	}, _controller->gifPauseLevelChanged());
-	if (_blurBackdrop) {
-		_pinnedBar->setBlurBackdrop([=](QRect area) {
-			return _blurBackdrop(area.translated(_topBars->mapTo(_parent, QPoint())));
-		});
-	}
 	auto pinnedRefreshed = Info::Profile::SharedMediaCountValue(
 		_history->peer,
 		topicRootId,

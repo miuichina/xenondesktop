@@ -34,6 +34,9 @@ class SubsectionSliderReorder;
 
 namespace HistoryView {
 
+class BlurBackground;
+struct BlurBackdrop;
+
 enum class SubsectionTabsMode : qint32 {
 	Top = 0,
 	Left = 1,
@@ -68,7 +71,8 @@ public:
 	void extractToParent(not_null<Ui::RpWidget*> parent);
 
 	void setBoundingRect(QRect boundingRect);
-	void setBackgroundSetup(Fn<void(not_null<Ui::RpWidget*>)> setup);
+	void setBlurBackdrop(Fn<BlurBackdrop(QRect)> backdrop);
+	void invalidateBlurBackdrop(bool contentChanged = true);
 	[[nodiscard]] rpl::producer<> layoutRequests() const;
 	[[nodiscard]] int leftSkip() const;
 	[[nodiscard]] int topSkip() const;
@@ -93,7 +97,7 @@ private:
 			const Item &) = default;
 	};
 
-	Fn<void(not_null<Ui::RpWidget*>)> _backgroundSetup;
+	void setupBackground(not_null<Ui::RpWidget*> widget);
 	void track();
 	void setupHorizontal(not_null<QWidget*> parent, bool bottom);
 	void setupVertical(not_null<QWidget*> parent);
@@ -137,6 +141,8 @@ private:
 
 	base::unique_qptr<Ui::PopupMenu> _menu;
 
+	Fn<BlurBackdrop(QRect)> _backdrop;
+	std::unique_ptr<BlurBackground> _blur;
 	Ui::RpWidget *_horizontal = nullptr;
 	Ui::RpWidget *_vertical = nullptr;
 	Ui::RpWidget *_bottom = nullptr;
